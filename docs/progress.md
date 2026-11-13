@@ -18,6 +18,18 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-11-13 — Shop operations slice 1: parts ordering, shipments, receiving (feature branch; not merged, not deployed)
+
+Spec `docs/specs/shop-operations-spec.md` (SO-0.1). A **Parts** page per existing vehicle (`/shop/vehicles/{unit id}`, linked from the unit and vehicle-reconciliation pages and the menu for both roles): order lines (vendor, part, quantity, order reference; one order can hold lines for several vehicles), shipments with tracking and expected date (an order can ship in pieces), phone receiving of usable units into a named shelf or bin, and a per-vehicle view of ordered / usable received / outstanding / where stored.
+
+- **Boundary:** writes only `shop_*` tables (migration `so01`, additive, on top of `vr01`) and a Vendor when a new name is typed. Never creates or changes a purchase, transaction or unit; `units.status` is untouched. An order may point at one existing Purchase; the link changes nothing on it.
+- **Counting:** outstanding = ordered − usable received (not voided) − cancelled. A repeated receive submission counts once (one-time form token, unique constraint, row lock on the line). Receiving more than outstanding is refused.
+- **Permissions (provisional):** any signed-in user orders, records shipments and receives; an employee sees vehicle identity only (unit number, year/make/model, VIN). Voiding a receipt or shipment, cancelling a remainder, changing a purchase link and managing shelves/bins are administrator-only. Nothing is edited or deleted; voids keep who, when and why.
+- **Decisions open:** DEC-SO-01..09 in the spec (who may order/receive/void, employees seeing units, unusable arrivals, over-receipt, unit status, Frazer-only cars, real bin names, purchase-link rule, labels).
+- **Tests:** `tests/test_shop_parts.py` (19), `tests/test_shop_parts_pg.py` (2, opt-in via `SHOP_PG_URL`: simultaneous receipts). The acceptance flow was also run in headless Chromium at 390 px against a private throwaway PostgreSQL cluster (23 checks, no horizontal overflow). `rto_accounting_dev` and the Frazer release were not touched.
+- **Demo seed:** `python -m app.scripts.shop_parts_demo CREDENTIALS_FILE` (refuses any database not named demo/test).
+- **Merge note:** the Frazer helper release branch also adds a migration on `vr01`; whichever merges second must re-point its `down_revision`.
+
 ### 2026-11-08 — Monthly Review workspace (built on an unmerged feature branch; not deployed)
 
 Spec v0.5 section 20 (Increment M) and an administrator-only **Finance → Monthly Review** page: close workday indicator, month-end close progress bar, closing schedule, records received and missing, issues with owners and history, supported figures, reconciliation status and owner review notes. It reviews a month and never reconciles, verifies or closes one. Details: [`monthly_review.md`](monthly_review.md).

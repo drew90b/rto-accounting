@@ -14,7 +14,7 @@ from app.database import get_db
 from app.models.user import User
 import app.models  # noqa: registers all models with Base
 
-from app.routes import units, customers, vendors, repair_jobs, sales, lease_accounts, payments, transactions, documents, exceptions, invoices, purchases, review, auth, frazer_intake, opening_snapshot, monthly_review, my_actions, vehicles, vehicle_questions, frazer_helper_api, frazer_helper_admin
+from app.routes import units, customers, vendors, repair_jobs, sales, lease_accounts, payments, transactions, documents, exceptions, invoices, purchases, review, auth, frazer_intake, opening_snapshot, monthly_review, my_actions, vehicles, vehicle_questions, frazer_helper_api, frazer_helper_admin, shop
 
 if len(config.SESSION_SECRET) < 32:
     raise RuntimeError(
@@ -76,6 +76,10 @@ app.include_router(opening_snapshot.router, prefix="/finance/opening", tags=["op
 # /vehicle-questions is open to any signed-in user but shows only the questions assigned to them, with restricted evidence.
 app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"], dependencies=_ADMIN)
 app.include_router(vehicle_questions.router, prefix="/vehicle-questions", tags=["vehicle_questions"], dependencies=_USER)
+
+# Shop operations (docs/specs/shop-operations-spec.md): parts ordering and receiving are open to any signed-in user;
+# voids, cancellations and storage places are administrator-only inside the router (PROVISIONAL, DEC-SO-01).
+app.include_router(shop.router, prefix="/shop", tags=["shop"], dependencies=_USER)
 
 templates = Jinja2Templates(directory="app/templates")
 

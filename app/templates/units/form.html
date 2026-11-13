@@ -4,7 +4,10 @@
 
 <div class="page-header">
   <h1 class="page-title">{% if unit %}Edit Unit — {{ unit.unit_id }}{% else %}Add Unit{% endif %}</h1>
-  <a href="/units/" class="btn btn-secondary">← Back to Units</a>
+  <div class="page-header-actions">
+    {% if unit %}<a href="/shop/vehicles/{{ unit.id }}" class="btn btn-primary">Parts for this vehicle</a>{% endif %}
+    <a href="/units/" class="btn btn-secondary">← Back to Units</a>
+  </div>
 </div>
 
 <div class="card">

@@ -1,0 +1,17 @@
+{# Identity only: unit number, year/make/model, VIN (REQ-SO-10). No cost, customer or status. #}
+{% macro unit_title(unit) -%}{{ unit.unit_id or ('Unit ' ~ unit.id) }}{%- endmacro %}
+{% macro unit_desc(unit) -%}{{ [unit.year, unit.make, unit.model]|select|join(' ') or 'Description not recorded' }}{%- endmacro %}
+
+{% macro tracking(s) -%}
+  {% if s.is_link %}<a href="{{ s.tracking }}" target="_blank" rel="noopener noreferrer">Track package</a>{% else %}Tracking {{ s.tracking }}{% endif %}
+{%- endmacro %}
+
+{% macro when(dt) -%}{{ dt.strftime('%b %-d, %Y') }}{%- endmacro %}
+
+{% macro counts(v) -%}
+<div class="shop-counts">
+  <div><span class="shop-n">{{ v.line.quantity_ordered }}</span><span class="shop-l">Ordered</span></div>
+  <div><span class="shop-n">{{ v.usable }}</span><span class="shop-l">Usable, received</span></div>
+  <div class="{{ 'shop-out' if v.outstanding else 'shop-done' }}"><span class="shop-n">{{ v.outstanding }}</span><span class="shop-l">Outstanding</span></div>
+</div>
+{%- endmacro %}

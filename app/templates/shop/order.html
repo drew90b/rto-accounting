@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% import "shop/_macros.html" as m %}
+{% block title %}{{ order.label }}{% endblock %}
+{% block content %}
+{% set is_admin = request.state.user.is_admin %}
+<div class="shop-page">
+<div class="page-header">
+  <h1 class="page-title">{{ order.label }}</h1>
+  <div class="page-header-actions"><a href="/shop/" class="btn btn-secondary">All parts</a></div>
+</div>
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+<div class="card">
+  <p><strong>{{ order.vendor.name }}</strong><br>
+    Order reference: {{ order.order_reference or 'none recorded' }}<br>
+    <span class="form-hint">Started {{ m.when(order.created_at) }}</span></p>
+</div>
+
+<div class="card">
+  <h2 class="card-title">Parts on this order</h2>
+  {% for v in views %}
+    <a class="shop-row" href="/shop/vehicles/{{ v.line.unit_id }}#line-{{ v.line.id }}">
+      <strong>{{ v.line.description }}</strong> — for {{ m.unit_title(v.line.unit) }} {{ m.unit_desc(v.line.unit) }}<br>
+      {{ v.line.quantity_ordered }} ordered · {{ v.usable }} usable received ·
+      {% if v.outstanding %}<span class="badge badge-orange">{{ v.outstanding }} outstanding</span>{% else %}<span class="badge badge-green">Nothing outstanding</span>{% endif %}</a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2 class="card-title">Shipments</h2>
+  {% for s in order.shipments %}
+    <p class="shop-ship {{ 'shop-void' if s.voided_at }}">{{ m.tracking(s) }} · {% if s.expected_date %}expected {{ m.when(s.expected_date) }}{% else %}no expected date{% endif %}
+      {% if s.voided_at %}<br><span class="form-hint">Voided by {{ s.voided_by.display_name }}: {{ s.void_reason }}</span>{% endif %}<br>
+      <span class="form-hint">{% for sl in s.lines %}{{ sl.quantity }} × {{ sl.line.description }}{{ ', ' if not loop.last }}{% endfor %}</span></p>
+  {% else %}<p class="form-hint">No shipment recorded. Add tracking from the vehicle's parts page.</p>{% endfor %}
+</div>
+
+<div class="card">
+  <h2 class="card-title">Purchase (the expense)</h2>
+  {% if order.purchase %}
+    <p>Linked to purchase <a href="/purchases/?vendor={{ order.vendor.name|urlencode }}"><strong>{{ order.purchase.purchase_id }}</strong></a>
+      ({{ m.when(order.purchase.purchase_date) }}). <span class="form-hint">The link is for reference. It does not change the purchase.</span></p>
+    {% if is_admin %}<form method="post" action="/shop/orders/{{ order.id }}/purchase/remove"><button type="submit" class="btn btn-sm btn-secondary">Remove link</button></form>{% endif %}
+  {% else %}
+    <p class="form-hint">No purchase is linked. Receiving parts never records an expense; if this order has been paid for, record it in <a href="/purchases/new">Purchases</a>, then link it here.</p>
+    <form method="post" action="/shop/orders/{{ order.id }}/purchase" class="shop-form">
+      {% if candidates %}
+      <div class="form-group"><label>Purchases from {{ order.vendor.name }}</label>
+        <select name="purchase_pick"><option value="">Choose a purchase</option>
+          {% for p in candidates %}<option value="{{ p.purchase_id }}">{{ p.purchase_id }} · {{ m.when(p.purchase_date) }} · ${{ '%.2f'|format(p.amount) }}</option>{% endfor %}
+        </select></div>
+      {% endif %}
+      <div class="form-group"><label>{{ 'Or type' if candidates else 'Type' }} the purchase number</label><input type="text" name="purchase_ref" placeholder="PO-0000" autocomplete="off"></div>
+      <button type="submit" class="btn btn-secondary shop-big">Link purchase</button>
+    </form>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

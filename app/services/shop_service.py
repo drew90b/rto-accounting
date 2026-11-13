@@ -1,0 +1,349 @@
+"""
+Shop operations, slice 1 (docs/specs/shop-operations-spec.md): parts order lines, shipments and receiving.
+
+Writes only shop_* rows, plus a Vendor when a new vendor name is typed (the Purchases form's own find-or-create).
+Never creates or changes a purchase, transaction or unit (REQ-SO-01, REQ-SO-07). The caller commits.
+"""
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Optional
+
+from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models.purchase import Purchase
+from app.models.shop import ShopLocation, ShopOrder, ShopOrderLine, ShopReceipt, ShopShipment, ShopShipmentLine
+from app.models.unit import Unit
+from app.models.user import User
+from app.services.purchase_service import find_or_create_vendor
+
+MAX_QUANTITY = 999
+
+
+class ShopError(Exception):
+    """A request that cannot be recorded; the message is shown to the person."""
+
+
+class NotAllowed(ShopError):
+    """Administrator-only action attempted by someone else."""
+
+
+def _require_admin(user: User) -> None:
+    if not user.is_admin:
+        raise NotAllowed("Only an administrator can do that.")
+
+
+def _whole(value, label: str, minimum: int) -> int:
+    try:
+        n = int(str(value).strip())
+    except (TypeError, ValueError):
+        raise ShopError(f"{label} must be a whole number.")
+    if n < minimum or n > MAX_QUANTITY:
+        raise ShopError(f"{label} must be between {minimum} and {MAX_QUANTITY}.")
+    return n
+
+
+def _reason(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        raise ShopError("A reason is required.")
+    return text
+
+
+# --- Reading -----------------------------------------------------------------------------------------------------
+
+@dataclass
+class LineView:
+    line: ShopOrderLine
+    usable: int = 0
+    unusable: int = 0
+    outstanding: int = 0
+    stored: list = field(default_factory=list)        # [(location name, usable units)], largest first
+    shipments: list = field(default_factory=list)     # [(ShopShipment, units of this line)], not voided
+    shipped: int = 0
+    receipts: list = field(default_factory=list)      # every receipt, including voided
+
+
+def view_line(line: ShopOrderLine) -> LineView:
+    v = LineView(line=line, receipts=list(line.receipts))
+    by_place = {}
+    for r in line.receipts:
+        if r.voided_at is not None:
+            continue
+        v.usable += r.quantity_usable
+        v.unusable += r.quantity_unusable
+        if r.quantity_usable:
+            by_place[r.location.name] = by_place.get(r.location.name, 0) + r.quantity_usable
+    v.stored = sorted(by_place.items(), key=lambda kv: (-kv[1], kv[0]))
+    v.outstanding = max(0, line.quantity_ordered - line.quantity_cancelled - v.usable)
+    v.shipments = [(sl.shipment, sl.quantity) for sl in line.shipment_lines if sl.shipment.voided_at is None]
+    v.shipped = sum(q for _, q in v.shipments)
+    return v
+
+
+def unit_lines(db: Session, unit: Unit) -> list:
+    lines = db.query(ShopOrderLine).filter(ShopOrderLine.unit_id == unit.id).order_by(ShopOrderLine.id.desc()).all()
+    views = [view_line(l) for l in lines]
+    return sorted(views, key=lambda v: (v.outstanding == 0, -v.line.id))     # still missing first
+
+
+def unit_summary(views: list) -> dict:
+    stored = {}
+    for v in views:
+        for name, n in v.stored:
+            stored[name] = stored.get(name, 0) + n
+    return {
+        "ordered": sum(v.line.quantity_ordered for v in views),
+        "usable": sum(v.usable for v in views),
+        "outstanding": sum(v.outstanding for v in views),
+        "stored": sorted(stored.items()),
+    }
+
+
+def units_waiting(db: Session) -> list:
+    """[(Unit, outstanding units)] for every vehicle with something still missing."""
+    out = {}
+    for line in db.query(ShopOrderLine).all():
+        v = view_line(line)
+        if v.outstanding:
+            unit, n = out.get(line.unit_id, (line.unit, 0))
+            out[line.unit_id] = (unit, n + v.outstanding)
+    return sorted(out.values(), key=lambda t: (t[0].unit_id or "", t[0].id))
+
+
+def search_units(db: Session, text: str, limit: int = 25) -> list:
+    text = (text or "").strip()
+    if not text:
+        return []
+    like = f"%{text.lower()}%"
+    return (db.query(Unit)
+            .filter(or_(func.lower(Unit.unit_id).like(like), func.lower(Unit.vin_serial).like(like),
+                        func.lower(Unit.make).like(like), func.lower(Unit.model).like(like)))
+            .order_by(Unit.id.desc()).limit(limit).all())
+
+
+def active_locations(db: Session) -> list:
+    return db.query(ShopLocation).filter(ShopLocation.active.is_(True)).order_by(ShopLocation.name).all()
+
+
+# --- Ordering ----------------------------------------------------------------------------------------------------
+
+def add_line(db: Session, user: User, unit: Unit, vendor_name: str, description: str, quantity, order_reference: str) -> ShopOrderLine:
+    vendor_name = (vendor_name or "").strip()
+    description = (description or "").strip()
+    order_reference = (order_reference or "").strip()
+    if not vendor_name:
+        raise ShopError("Vendor is required.")
+    if not description:
+        raise ShopError("Part description is required.")
+    if len(vendor_name) > 100 or len(description) > 200 or len(order_reference) > 100:
+        raise ShopError("That text is too long.")
+    qty = _whole(quantity, "Quantity", 1)
+
+    vendor = find_or_create_vendor(vendor_name, db)
+    order = None
+    if order_reference:      # a blank reference never joins another order (REQ-SO-02)
+        order = (db.query(ShopOrder)
+                 .filter(ShopOrder.vendor_id == vendor.id, ShopOrder.order_reference == order_reference)
+                 .order_by(ShopOrder.id).first())
+    if order is None:
+        order = ShopOrder(vendor_id=vendor.id, order_reference=order_reference, created_by_user_id=user.id)
+        db.add(order)
+        db.flush()
+    line = ShopOrderLine(order_id=order.id, unit_id=unit.id, description=description, quantity_ordered=qty,
+                         quantity_cancelled=0, created_by_user_id=user.id)
+    db.add(line)
+    db.flush()
+    return line
+
+
+def cancel_remaining(db: Session, user: User, line: ShopOrderLine, reason: str) -> int:
+    """The units still outstanding are not coming. Administrator only; the line and its receipts stay."""
+    _require_admin(user)
+    reason = _reason(reason)
+    line = _lock_line(db, line.id)
+    outstanding = view_line(line).outstanding
+    if outstanding == 0:
+        raise ShopError("Nothing is outstanding on this line.")
+    line.quantity_cancelled += outstanding
+    line.cancelled_by_user_id, line.cancelled_at = user.id, datetime.utcnow()
+    line.cancel_reason = reason if not line.cancel_reason else f"{line.cancel_reason}\n{reason}"
+    db.flush()
+    return outstanding
+
+
+# --- Shipments ---------------------------------------------------------------------------------------------------
+
+def parse_date(text: str) -> Optional[date]:
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ShopError("The expected delivery date is not a valid date.")
+
+
+def add_shipment(db: Session, user: User, line: ShopOrderLine, tracking: str, expected_date: str, quantity) -> ShopShipment:
+    tracking = (tracking or "").strip()
+    if not tracking:
+        raise ShopError("Enter the tracking number or link.")
+    if len(tracking) > 300:
+        raise ShopError("That tracking number or link is too long.")
+    expected = parse_date(expected_date)
+    line = _lock_line(db, line.id)
+    v = view_line(line)
+    qty = _whole(quantity, "Units in this shipment", 1)
+    not_yet_shipped = line.quantity_ordered - line.quantity_cancelled - v.shipped
+    if qty > not_yet_shipped:
+        raise ShopError(f"Only {max(not_yet_shipped, 0)} of this line are not already in a shipment.")
+
+    shipment = (db.query(ShopShipment)
+                .filter(ShopShipment.order_id == line.order_id, ShopShipment.tracking == tracking,
+                        ShopShipment.voided_at.is_(None)).first())
+    if shipment is None:
+        shipment = ShopShipment(order_id=line.order_id, tracking=tracking, expected_date=expected, created_by_user_id=user.id)
+        db.add(shipment)
+        db.flush()
+    elif expected is not None and shipment.expected_date is None:
+        shipment.expected_date = expected
+    elif expected is not None and expected != shipment.expected_date:
+        raise ShopError(f"That tracking is already recorded on this order with expected delivery {shipment.expected_date:%b %-d, %Y}. "
+                        "Leave the date blank to add this part to that shipment.")
+    if any(sl.shipment_id == shipment.id for sl in line.shipment_lines):
+        raise ShopError("This part is already listed in that shipment.")
+    db.add(ShopShipmentLine(shipment_id=shipment.id, line_id=line.id, quantity=qty))
+    db.flush()
+    return shipment
+
+
+def void_shipment(db: Session, user: User, shipment: ShopShipment, reason: str) -> None:
+    _require_admin(user)
+    reason = _reason(reason)
+    if shipment.voided_at is not None:
+        raise ShopError("That shipment was already voided.")
+    shipment.voided_by_user_id, shipment.voided_at, shipment.void_reason = user.id, datetime.utcnow(), reason
+    db.flush()
+
+
+# --- Receiving ---------------------------------------------------------------------------------------------------
+
+def _lock_line(db: Session, line_id: int) -> ShopOrderLine:
+    """Row lock (PostgreSQL) so two phones receiving the same line are counted one after the other."""
+    return (db.query(ShopOrderLine).filter(ShopOrderLine.id == line_id)
+            .populate_existing().with_for_update().one())
+
+
+def receive(db: Session, user: User, line: ShopOrderLine, token: str, usable, unusable, location_id,
+            shipment_id=None, note: str = "") -> tuple:
+    """
+    Record one receiving event. Returns (receipt, created). A token that was already used returns the existing
+    receipt with created=False and records nothing (REQ-SO-05).
+    """
+    token = (token or "").strip()
+    if not (8 <= len(token) <= 64):
+        raise ShopError("This form has expired. Open the receive page again.")
+    line = _lock_line(db, line.id)
+    existing = db.query(ShopReceipt).filter(ShopReceipt.submission_token == token).first()
+    if existing is not None:
+        return existing, False
+
+    n_usable = _whole(usable if str(usable or "").strip() else 0, "Usable units", 0)
+    n_unusable = _whole(unusable if str(unusable or "").strip() else 0, "Unusable units", 0)
+    if n_usable + n_unusable == 0:
+        raise ShopError("Enter how many arrived.")
+    v = view_line(line)
+    if v.outstanding == 0:
+        raise ShopError("Nothing is outstanding on this line.")
+    if n_usable > v.outstanding:
+        raise ShopError(f"Only {v.outstanding} still outstanding on this line. If more arrived than were ordered, "
+                        "add an order line for the extra first.")
+    location = None
+    if n_usable:
+        if not str(location_id or "").strip().isdigit():
+            raise ShopError("Choose the shelf or bin the usable parts were put in.")
+        location = db.query(ShopLocation).filter(ShopLocation.id == int(location_id), ShopLocation.active.is_(True)).first()
+        if location is None:
+            raise ShopError("Choose a shelf or bin from the list.")
+    shipment = None
+    if str(shipment_id or "").strip().isdigit():
+        shipment = next((s for s, _ in v.shipments if s.id == int(shipment_id)), None)
+        if shipment is None:
+            raise ShopError("That shipment does not carry this part.")
+
+    receipt = ShopReceipt(line_id=line.id, shipment_id=shipment.id if shipment else None, quantity_usable=n_usable,
+                          quantity_unusable=n_unusable, location_id=location.id if location else None,
+                          note=(note or "").strip() or None, submission_token=token, received_by_user_id=user.id)
+    try:
+        with db.begin_nested():
+            db.add(receipt)
+            db.flush()
+    except IntegrityError:       # the same token landed between our check and our insert
+        existing = db.query(ShopReceipt).filter(ShopReceipt.submission_token == token).first()
+        if existing is None:
+            raise
+        return existing, False
+    return receipt, True
+
+
+def void_receipt(db: Session, user: User, receipt: ShopReceipt, reason: str) -> None:
+    _require_admin(user)
+    reason = _reason(reason)
+    _lock_line(db, receipt.line_id)
+    db.refresh(receipt)
+    if receipt.voided_at is not None:
+        raise ShopError("That receipt was already voided.")
+    receipt.voided_by_user_id, receipt.voided_at, receipt.void_reason = user.id, datetime.utcnow(), reason
+    db.flush()
+
+
+# --- Storage places ----------------------------------------------------------------------------------------------
+
+def add_location(db: Session, user: User, name: str) -> ShopLocation:
+    _require_admin(user)
+    name = " ".join((name or "").split())
+    if not name:
+        raise ShopError("Enter a name, for example \"Bin B3\".")
+    if len(name) > 60:
+        raise ShopError("That name is too long.")
+    if db.query(ShopLocation).filter(ShopLocation.name_key == name.lower()).first():
+        raise ShopError(f"\"{name}\" already exists.")
+    loc = ShopLocation(name=name, name_key=name.lower(), active=True, created_by_user_id=user.id)
+    db.add(loc)
+    db.flush()
+    return loc
+
+
+def set_location_active(db: Session, user: User, location: ShopLocation, active: bool) -> None:
+    """Retiring a place only removes it from the receive list; parts already recorded there still show it."""
+    _require_admin(user)
+    location.active = active
+    db.flush()
+
+
+# --- Purchase link -----------------------------------------------------------------------------------------------
+
+def purchase_candidates(db: Session, order: ShopOrder, limit: int = 25) -> list:
+    return (db.query(Purchase).filter(Purchase.vendor_id == order.vendor_id)
+            .order_by(Purchase.purchase_date.desc(), Purchase.id.desc()).limit(limit).all())
+
+
+def link_purchase(db: Session, user: User, order: ShopOrder, purchase_ref: str) -> None:
+    """Stores the link on the order only. Nothing on the purchase or its transaction changes (REQ-SO-07)."""
+    ref = (purchase_ref or "").strip()
+    if not ref:
+        raise ShopError("Choose a purchase or type its number.")
+    purchase = db.query(Purchase).filter(func.lower(Purchase.purchase_id) == ref.lower()).first()
+    if purchase is None:
+        raise ShopError(f"No purchase is numbered \"{ref}\".")
+    if order.purchase_id is not None and order.purchase_id != purchase.id:
+        _require_admin(user)         # changing an existing link is a correction
+    order.purchase_id, order.purchase_linked_by_user_id, order.purchase_linked_at = purchase.id, user.id, datetime.utcnow()
+    db.flush()
+
+
+def unlink_purchase(db: Session, user: User, order: ShopOrder) -> None:
+    _require_admin(user)
+    order.purchase_id, order.purchase_linked_by_user_id, order.purchase_linked_at = None, user.id, datetime.utcnow()
+    db.flush()

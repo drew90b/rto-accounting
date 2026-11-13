@@ -29,6 +29,17 @@ EMPLOYEE_ALLOWED = {
     ("GET", "/vehicle-questions/mine"),
     ("GET", "/vehicle-questions/mine/{ref}"),
     ("POST", "/vehicle-questions/mine/{ref}/answer"),
+    # Shop operations, parts (docs/specs/shop-operations-spec.md, PROVISIONAL DEC-SO-01/02): any signed-in user may find a
+    # vehicle (identity only), order, record a shipment, receive, and link an unlinked order to a purchase. Voids, cancellations,
+    # unlinking and storage places stay administrator-only and are NOT listed here; see tests/test_shop_parts.py.
+    ("GET", "/shop/"),
+    ("GET", "/shop/vehicles/{unit_id}"),
+    ("POST", "/shop/vehicles/{unit_id}/lines"),
+    ("POST", "/shop/lines/{line_id}/shipments"),
+    ("GET", "/shop/lines/{line_id}/receive"),
+    ("POST", "/shop/lines/{line_id}/receive"),
+    ("GET", "/shop/orders/{order_id}"),
+    ("POST", "/shop/orders/{order_id}/purchase"),
     ("GET", "/account/password"),
     ("POST", "/account/password"),
     ("POST", "/logout"),

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Shelves and bins{% endblock %}
+{% block content %}
+<div class="shop-page">
+<div class="page-header">
+  <h1 class="page-title">Shelves and bins</h1>
+  <div class="page-header-actions"><a href="/shop/" class="btn btn-secondary">All parts</a></div>
+</div>
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<div class="card">
+  <form method="post" action="/shop/locations" class="shop-form">
+    <div class="form-group"><label>New shelf or bin</label><input type="text" name="name" maxlength="60" placeholder="Bin B3" required autocomplete="off"></div>
+    <button type="submit" class="btn btn-primary shop-big">Add</button>
+  </form>
+</div>
+<div class="card">
+  {% for l in locations %}
+  <form method="post" action="/shop/locations/{{ l.id }}/active" class="shop-inline">
+    <span><strong>{{ l.name }}</strong> {% if not l.active %}<span class="badge badge-gray">Retired</span>{% endif %}</span>
+    <input type="hidden" name="active" value="{{ '0' if l.active else '1' }}">
+    <button type="submit" class="btn btn-sm btn-secondary">{{ 'Retire' if l.active else 'Bring back' }}</button>
+  </form>
+  {% else %}<p class="form-hint">None yet. Staff cannot receive parts until at least one exists.</p>{% endfor %}
+  <p class="form-hint">Retiring a place removes it from the receive list. Parts already recorded there still show it.</p>
+</div>
+</div>
+{% endblock %}

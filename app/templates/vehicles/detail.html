@@ -4,7 +4,9 @@
 {% block content %}
 <div class="page-header">
   <h1 class="page-title">{{ row.stocks|join(' / ') if row.stocks else 'Unit without a stock number' }}</h1>
-  <div class="page-header-actions"><a href="/vehicles/" class="btn btn-secondary">Vehicle list</a></div>
+  <div class="page-header-actions">
+    {% if row.unit %}<a href="/shop/vehicles/{{ row.unit.source_key }}" class="btn btn-primary">Parts for this vehicle</a>{% endif %}
+    <a href="/vehicles/" class="btn btn-secondary">Vehicle list</a></div>
 </div>
 
 <div class="card">

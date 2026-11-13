@@ -19,6 +19,7 @@ from app.models.opening_snapshot import (
 )
 from app.models.vehicle_recon import VrSnapshot, VrSourceRecord, VrQuestion, VrDecision, VrEvent
 from app.models.frazer_helper import FrazerHelperToken, FrazerHelperRun, FrazerHelperLayout
+from app.models.shop import ShopLocation, ShopOrder, ShopOrderLine, ShopShipment, ShopShipmentLine, ShopReceipt
 
 __all__ = [
     "Customer", "Vendor", "Unit", "RepairJob", "Sale",
@@ -28,4 +29,5 @@ __all__ = [
     "OpeningSnapshot", "OpeningFigure", "OpeningFigureEntry", "OpeningFigureEvidence",
     "VrSnapshot", "VrSourceRecord", "VrQuestion", "VrDecision", "VrEvent",
     "FrazerHelperToken", "FrazerHelperRun", "FrazerHelperLayout",
+    "ShopLocation", "ShopOrder", "ShopOrderLine", "ShopShipment", "ShopShipmentLine", "ShopReceipt",
 ]

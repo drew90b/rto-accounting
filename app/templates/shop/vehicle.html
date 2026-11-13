@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% import "shop/_macros.html" as m %}
+{% block title %}Parts — {{ m.unit_title(unit) }}{% endblock %}
+{% block content %}
+{% set is_admin = request.state.user.is_admin %}
+<div class="shop-page">
+<div class="page-header">
+  <h1 class="page-title">Parts — {{ m.unit_title(unit) }}</h1>
+  <div class="page-header-actions"><a href="/shop/" class="btn btn-secondary">All parts</a></div>
+</div>
+
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+<div class="card">
+  <p><strong>{{ m.unit_desc(unit) }}</strong><br><span class="vr-vin">{{ unit.vin_serial or 'VIN not recorded' }}</span></p>
+  {% if views %}
+  <div class="shop-counts">
+    <div><span class="shop-n">{{ summary.ordered }}</span><span class="shop-l">Ordered</span></div>
+    <div><span class="shop-n">{{ summary.usable }}</span><span class="shop-l">Usable, received</span></div>
+    <div class="{{ 'shop-out' if summary.outstanding else 'shop-done' }}"><span class="shop-n">{{ summary.outstanding }}</span><span class="shop-l">Outstanding</span></div>
+  </div>
+  <p id="shop-summary">{% if summary.outstanding %}<strong>{{ summary.outstanding }} still outstanding.</strong>{% else %}<strong>Nothing outstanding.</strong>{% endif %}
+    {% if summary.stored %}Stored: {% for name, n in summary.stored %}{{ n }} in {{ name }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}</p>
+  {% else %}<p class="form-hint">No parts have been ordered for this vehicle.</p>{% endif %}
+</div>
+
+{% for v in views %}{% set line = v.line %}
+<div class="card shop-line {{ 'shop-line-open' if v.outstanding }}" id="line-{{ line.id }}">
+  <h2 class="card-title">{{ line.description }}</h2>
+  <p class="form-hint">{{ line.order.vendor.name }} · <a href="/shop/orders/{{ line.order.id }}">{{ line.order.label }}</a> · added {{ m.when(line.created_at) }} by {{ line.created_by.display_name }}</p>
+  {{ m.counts(v) }}
+
+  {% for name, n in v.stored %}<p class="shop-stored">✔ {{ n }} usable in <strong>{{ name }}</strong></p>{% endfor %}
+  {% if v.unusable %}<p class="shop-warn">{{ v.unusable }} arrived unusable (not counted as received).</p>{% endif %}
+  {% if line.quantity_cancelled %}<p class="shop-warn">{{ line.quantity_cancelled }} cancelled by {{ line.cancelled_by.display_name }}, {{ m.when(line.cancelled_at) }}: {{ line.cancel_reason }}</p>{% endif %}
+
+  {% for s, n in v.shipments %}
+    <p class="shop-ship">{{ n }} in shipment · {{ m.tracking(s) }} · {% if s.expected_date %}expected {{ m.when(s.expected_date) }}{% else %}no expected date{% endif %}</p>
+  {% endfor %}
+  {% if v.outstanding and not v.shipments %}<p class="form-hint">No shipment recorded yet.</p>{% endif %}
+
+  {% if v.outstanding %}
+  <a class="btn btn-primary shop-big" href="/shop/lines/{{ line.id }}/receive">Receive</a>
+  {% set unshipped = line.quantity_ordered - line.quantity_cancelled - v.shipped %}
+  {% if unshipped > 0 %}
+  <details class="shop-more">
+    <summary>Add tracking / shipment</summary>
+    <form method="post" action="/shop/lines/{{ line.id }}/shipments" class="shop-form">
+      <div class="form-group"><label>Tracking number or link</label><input type="text" name="tracking" maxlength="300" required autocomplete="off"></div>
+      <div class="form-group"><label>Expected delivery date</label><input type="date" name="expected_date"></div>
+      <div class="form-group"><label>How many of this part are in this shipment</label>
+        <input type="number" name="quantity" min="1" max="{{ unshipped }}" value="{{ unshipped }}" inputmode="numeric" required></div>
+      <button type="submit" class="btn btn-secondary shop-big">Save shipment</button>
+    </form>
+  </details>
+  {% endif %}
+  {% endif %}
+
+  {% if v.receipts or (is_admin and (v.outstanding or v.shipments)) %}
+  <details class="shop-more">
+    <summary>History{% if is_admin %} and corrections{% endif %}</summary>
+    {% for r in v.receipts %}
+    <div class="vr-event {{ 'shop-void' if r.voided_at }}">
+      <strong>{% if r.voided_at %}Voided receipt{% else %}Received{% endif %}</strong> · {{ r.received_by.display_name }} · <span class="vr-date">{{ m.when(r.received_at) }}</span>
+      <div>{{ r.quantity_usable }} usable{% if r.location %} into {{ r.location.name }}{% endif %}{% if r.quantity_unusable %}, {{ r.quantity_unusable }} unusable{% endif %}{% if r.note %} — {{ r.note }}{% endif %}</div>
+      {% if r.voided_at %}<div class="form-hint">Voided by {{ r.voided_by.display_name }}, {{ m.when(r.voided_at) }}: {{ r.void_reason }}</div>
+      {% elif is_admin %}
+      <form method="post" action="/shop/receipts/{{ r.id }}/void" class="shop-inline">
+        <input type="text" name="reason" placeholder="Reason for voiding" required>
+        <button type="submit" class="btn btn-sm btn-secondary">Void receipt</button>
+      </form>{% endif %}
+    </div>
+    {% endfor %}
+    {% if is_admin %}
+      {% for s, n in v.shipments %}
+      <form method="post" action="/shop/shipments/{{ s.id }}/void" class="shop-inline">
+        <input type="hidden" name="unit_id" value="{{ unit.id }}">
+        <input type="text" name="reason" placeholder="Reason for voiding shipment {{ s.tracking[:20] }}" required>
+        <button type="submit" class="btn btn-sm btn-secondary">Void shipment</button>
+      </form>
+      {% endfor %}
+      {% if v.outstanding %}
+      <form method="post" action="/shop/lines/{{ line.id }}/cancel" class="shop-inline">
+        <input type="text" name="reason" placeholder="Why the remaining {{ v.outstanding }} will not arrive" required>
+        <button type="submit" class="btn btn-sm btn-secondary">Cancel remaining {{ v.outstanding }}</button>
+      </form>
+      {% endif %}
+    {% endif %}
+  </details>
+  {% endif %}
+</div>
+{% endfor %}
+
+<div class="card" id="add-line">
+  <h2 class="card-title">Order a part for this vehicle</h2>
+  <form method="post" action="/shop/vehicles/{{ unit.id }}/lines" class="shop-form">
+    <div class="form-group"><label>Vendor</label>
+      <input type="text" name="vendor" list="shop-vendors" value="{{ form.vendor or '' }}" maxlength="100" required autocomplete="off">
+      <datalist id="shop-vendors">{% for n in vendor_names %}<option value="{{ n }}">{% endfor %}</datalist></div>
+    <div class="form-group"><label>Part description</label>
+      <input type="text" name="description" value="{{ form.description or '' }}" maxlength="200" required autocomplete="off"></div>
+    <div class="form-group"><label>Quantity</label>
+      <input type="number" name="quantity" value="{{ form.quantity or '1' }}" min="1" max="999" inputmode="numeric" required></div>
+    <div class="form-group"><label>Order reference</label>
+      <input type="text" name="order_reference" value="{{ form.order_reference or '' }}" maxlength="100" autocomplete="off">
+      <span class="form-hint">The vendor's order number. Use the same vendor and number to add this part to an order that already has parts for another vehicle.</span></div>
+    <button type="submit" class="btn btn-primary shop-big">Add order line</button>
+  </form>
+  <p class="form-hint">This records what was ordered. It is not an expense: record the money in Purchases as usual.</p>
+</div>
+</div>
+{% endblock %}
