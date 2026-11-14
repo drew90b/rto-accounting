@@ -47,6 +47,9 @@ class Purchase(Base):
     # Set only by the historical importer (app/scripts/import_historical_purchases.py)
     # so a re-run can never create a duplicate. NULL for every native/UI-created purchase.
     source_reference = Column(String(100), unique=True, nullable=True)
+    # One-time token from the Record Purchase form, so the same form sent twice records one purchase and one
+    # transaction (REQ-SO-15). NULL for historical rows and anything not entered through that form.
+    submission_token = Column(String(64), unique=True, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

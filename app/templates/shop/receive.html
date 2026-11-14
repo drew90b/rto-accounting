@@ -4,7 +4,7 @@
 {% block content %}
 <div class="shop-page">
 <div class="page-header">
-  <h1 class="page-title">Receive part</h1>
+  <h1 class="page-title">{{ 'Confirm part in hand' if line.fulfilment == 'in_hand' else 'Receive part' }}</h1>
   <div class="page-header-actions"><a href="/shop/vehicles/{{ line.unit_id }}" class="btn btn-secondary">Back to vehicle</a></div>
 </div>
 
@@ -23,8 +23,8 @@
   {% else %}
   <form method="post" action="/shop/lines/{{ line.id }}/receive" class="shop-form" id="receive-form">
     <input type="hidden" name="token" value="{{ token }}">
-    <div class="form-group"><label for="usable">How many usable parts arrived?</label>
-      <input type="number" id="usable" name="usable" min="0" max="{{ v.outstanding }}" value="{{ form.usable or '' }}" inputmode="numeric" required>
+    <div class="form-group"><label for="usable">{{ 'How many usable parts do you have?' if line.fulfilment == 'in_hand' else 'How many usable parts arrived?' }}</label>
+      <input type="number" id="usable" name="usable" min="0" max="{{ v.outstanding }}" value="{{ form.usable or (v.outstanding if line.fulfilment == 'in_hand' else '') }}" inputmode="numeric" required>
       <span class="form-hint">{{ v.outstanding }} still outstanding.</span></div>
     <div class="form-group"><label for="location_id">Shelf or bin</label>
       <select id="location_id" name="location_id">

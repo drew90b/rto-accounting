@@ -53,6 +53,23 @@
 </div>
 {% endif %}
 
+{% if parts_line %}{% set pl = parts_line.line %}
+<div class="card" style="max-width:680px; margin-bottom:16px;" id="parts-card">
+  <div class="card-title">Part for {{ pl.unit.unit_id or ('Unit ' ~ pl.unit.id) }}</div>
+  <div style="font-size:14px; margin-top:6px;">
+    <strong>{{ pl.description }}</strong> — {{ pl.quantity_ordered }} bought, {{ parts_line.usable }} put away
+    {% if parts_line.outstanding and pl.fulfilment == 'in_hand' %}<span class="badge badge-orange">{{ parts_line.outstanding }} in hand, not put away</span>
+    {% elif parts_line.outstanding %}<span class="badge badge-orange">{{ parts_line.outstanding }} awaiting delivery</span>
+    {% else %}<span class="badge badge-green">Nothing outstanding</span>{% endif %}
+    {% for name, n in parts_line.stored %}<div class="form-hint">{{ n }} in {{ name }}</div>{% endfor %}
+  </div>
+  <div class="page-header-actions" style="margin-top:10px; flex-wrap:wrap;">
+    {% if parts_line.outstanding %}<a class="btn btn-primary" href="/shop/lines/{{ pl.id }}/receive">{{ 'Confirm quantity and bin' if pl.fulfilment == 'in_hand' else 'Receive' }}</a>{% endif %}
+    <a class="btn btn-secondary" href="/shop/vehicles/{{ pl.unit_id }}#line-{{ pl.id }}">Open Parts for this vehicle</a>
+  </div>
+</div>
+{% endif %}
+
 <div class="card" style="max-width:680px;">
   <form method="post" enctype="multipart/form-data"
         action="{% if purchase %}/purchases/{{ purchase.id }}/edit{% else %}/purchases/new{% endif %}">
@@ -169,14 +186,43 @@
 
       <div class="form-group">
         <label>Stock #</label>
-        <input type="text" name="stock_number"
+        <input type="text" name="stock_number" list="unit-options" autocomplete="off" autocapitalize="characters"
                value="{{ purchase.stock_number if purchase else '' }}"
-               placeholder="e.g. U-0042 or VIN">
+               placeholder="Unit number or VIN">
+        <datalist id="unit-options">
+          {% for uid, desc in unit_choices %}<option value="{{ uid }}">{{ desc }}</option>
+          {% endfor %}
+        </datalist>
         <span class="form-hint">
           {% if purchase and purchase.unit %}Linked to {{ purchase.unit.unit_id }}.
           {% else %}If it matches a unit already on file, this purchase links to it automatically. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
         </span>
       </div>
+
+      {% if not parts_line and (not purchase or editable) %}
+      <div id="parts-fields" class="form-full parts-track">
+        <input type="hidden" name="form_token" value="{{ form_token }}">
+        <label class="parts-track-toggle"><input type="checkbox" name="parts_track" id="parts-track" value="1">
+          <span>This is a part for the vehicle above — <strong>list it in Parts</strong></span></label>
+        <div id="parts-track-detail">
+          <div class="vr-choices">
+            <label class="vr-choice"><input type="radio" name="parts_status" value="awaiting" checked>
+              <span><strong>Awaiting delivery</strong> — it has been ordered and is on its way. Tracking and expected date can be added later in Parts.</span></label>
+            <label class="vr-choice"><input type="radio" name="parts_status" value="in_hand">
+              <span><strong>Already in hand</strong> — you have it now. The next screen asks how many and which shelf or bin.</span></label>
+          </div>
+          <div class="form-group"><label>Part description</label>
+            <input type="text" name="part_description" maxlength="200" autocomplete="off" placeholder="e.g. Front brake rotor">
+            <span class="form-hint">Left blank, the Notes / Description below is used.</span></div>
+          <div class="form-group"><label>How many</label>
+            <input type="number" name="part_quantity" min="1" max="999" value="1" inputmode="numeric"></div>
+          <div class="form-group"><label>Vendor's order number (optional)</label>
+            <input type="text" name="part_order_reference" maxlength="100" autocomplete="off">
+            <span class="form-hint">If this order was already entered in Parts under the same vendor and number, the purchase is linked to it instead of listing the part twice.</span></div>
+        </div>
+        <span class="form-hint">Leave this off for shop supplies and anything not for one vehicle; those stay out of Parts.</span>
+      </div>
+      {% endif %}
 
       <div class="form-group">
         <label>Mileage</label>
@@ -251,9 +297,21 @@
     var block = document.getElementById('vehicle-fields');
     if (!select || !block) return;
 
+    var partsCategories = {{ parts_categories | tojson }};
+    var parts = document.getElementById('parts-fields');
+    var track = document.getElementById('parts-track');
+    var detail = document.getElementById('parts-track-detail');
+
     function sync() {
       block.style.display = vehicleCategories.indexOf(select.value) !== -1 ? 'contents' : 'none';
+      if (!parts) return;
+      // Parts tracking is offered only for PARTS categories; an ordinary expense never reaches Parts.
+      var isParts = partsCategories.indexOf(select.value) !== -1;
+      parts.style.display = isParts ? '' : 'none';
+      if (!isParts) track.checked = false;
+      detail.style.display = track.checked ? '' : 'none';
     }
+    if (track) track.addEventListener('change', sync);
     select.addEventListener('change', sync);
     sync();
   })();

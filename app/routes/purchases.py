@@ -1,6 +1,7 @@
 import io
+import secrets
 from datetime import date
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 
@@ -13,6 +14,7 @@ from app.auth import require_admin, require_user
 from app.database import get_db
 from app.models.purchase import Purchase
 from app.models.vendor import Vendor
+from app.models.unit import Unit
 from app.models.document import Document
 from app.models.user import User
 from app.models.enums import PurchaseCategory, PurchaseEventAction, ReviewStatus
@@ -22,6 +24,8 @@ from app.services.purchase_service import (
     add_event, purchase_snapshot, changes_between,
 )
 from app.services.document_service import save_uploaded_file
+from app.services import shop_service
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter()
 PAGE_SIZE = 50
@@ -49,7 +53,23 @@ def _form_context(db: Session):
         "site_locations": ["Eunice"],
         "vendor_names": [v.name for v in db.query(Vendor).order_by(Vendor.name).all()],
         "payment_sources": payment_source_suggestions(db),
+        "parts_categories": [c.value for c in shop_service.PARTS_CATEGORIES],
+        # Identity only (unit number, year/make/model), so Stock # can be picked instead of guessed (REQ-SO-10).
+        "unit_choices": [
+            (u.unit_id, " ".join(str(x) for x in (u.year, u.make, u.model) if x))
+            for u in db.query(Unit).filter(Unit.unit_id.isnot(None)).order_by(Unit.id.desc()).all()
+        ],
     }
+
+
+def _err(url: str, message: str) -> RedirectResponse:
+    # Fully encoded: a "#" or "&" in the message must not cut it short in the address bar.
+    return RedirectResponse(url=f"{url}?error={quote_plus(message)}", status_code=303)
+
+
+def _part_label(line, created: bool) -> str:
+    state = "already in hand, to be put away" if line.fulfilment == "in_hand" else "awaiting delivery"
+    return f"{line.description} x{line.quantity_ordered} ({state})" + ("" if created else " [existing Parts line linked]")
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -170,6 +190,9 @@ def new_purchase_form(request: Request, db: Session = Depends(get_db)):
         "purchase": None,
         "receipt": None,
         "today": date.today().isoformat(),
+        # One-time token: the same form sent twice records one purchase (REQ-SO-15).
+        "form_token": secrets.token_urlsafe(24),
+        "parts_line": None,
         **_form_context(db),
     })
 
@@ -194,13 +217,36 @@ async def create_purchase(
     make: str = Form(""),
     model: str = Form(""),
     payment_source: str = Form(""),
+    form_token: str = Form(""),
+    parts_track: str = Form(""),
+    parts_status: str = Form(""),
+    part_description: str = Form(""),
+    part_quantity: str = Form(""),
+    part_order_reference: str = Form(""),
     receipt: Optional[UploadFile] = File(None),
 ):
+    form_token = form_token.strip()[:64]
+    if form_token:
+        already = db.query(Purchase).filter(Purchase.submission_token == form_token).first()
+        if already is not None:
+            return RedirectResponse(
+                url=f"/purchases/{already.id}/edit?msg=This+purchase+was+already+recorded.+Nothing+was+saved+twice.", status_code=303)
     if not payment_source.strip():
         return RedirectResponse(
             url="/purchases/new?error=Payment+source+is+required.+Type+%22Unknown+-+needs+review%22+if+you+don%27t+know.",
             status_code=303,
         )
+    track_part = bool(parts_track)
+    part_description = part_description.strip() or description.strip()
+    part_quantity = part_quantity.strip() or "1"
+    if track_part:
+        # Refuse a part that cannot be tracked before anything is saved, so a refusal never leaves a purchase behind.
+        try:
+            shop_service.check_purchase_part(
+                PurchaseCategory(category), match_unit_by_stock_number(stock_number, db) if stock_number else None,
+                part_description, part_quantity, stock_number)
+        except (shop_service.ShopError, ValueError) as e:
+            return _err("/purchases/new", str(e))
     try:
         purchase = record_purchase(
             purchase_date=date.fromisoformat(purchase_date),
@@ -227,6 +273,28 @@ async def create_purchase(
     except ValueError as e:
         return RedirectResponse(url=f"/purchases/new?error={str(e).replace(' ', '+')}", status_code=303)
 
+    if form_token:
+        purchase.submission_token = form_token
+        try:
+            db.flush()
+        except IntegrityError:       # the same form arrived twice at the same moment: the other one won
+            db.rollback()
+            already = db.query(Purchase).filter(Purchase.submission_token == form_token).first()
+            if already is None:
+                raise
+            return RedirectResponse(
+                url=f"/purchases/{already.id}/edit?msg=This+purchase+was+already+recorded.+Nothing+was+saved+twice.", status_code=303)
+
+    part_line = part_created = None
+    if track_part:
+        try:
+            part_line, part_created = shop_service.track_purchase_part(
+                db, user, purchase, part_description, part_quantity,
+                "in_hand" if parts_status == "in_hand" else "delivery", part_order_reference)
+        except shop_service.ShopError as e:
+            db.rollback()
+            return _err("/purchases/new", str(e))
+
     saved = None
     if receipt and receipt.filename:
         saved = save_uploaded_file(
@@ -242,13 +310,22 @@ async def create_purchase(
     db.flush()
     db.expire(purchase, ["vendor", "unit", "transaction"])
     snapshot = purchase_snapshot(purchase)
-    add_event(db, purchase, user, PurchaseEventAction.created,
-              changes={k: [None, v] for k, v in snapshot.items() if v is not None})
+    created_changes = {k: [None, v] for k, v in snapshot.items() if v is not None}
+    if part_line is not None:
+        created_changes["parts_tracking"] = [None, _part_label(part_line, part_created)]
+    add_event(db, purchase, user, PurchaseEventAction.created, changes=created_changes)
     if saved:
         add_event(db, purchase, user, PurchaseEventAction.receipt_added,
                   changes={"receipt": [None, saved.original_filename]})
 
     db.commit()
+    if part_line is not None and part_line.fulfilment == "in_hand" and shop_service.view_line(part_line).outstanding:
+        # Already in hand: go straight to the receiving step to confirm quantity and bin.
+        return RedirectResponse(
+            url=f"/shop/lines/{part_line.id}/receive?msg=Purchase+recorded.+Now+confirm+how+many+you+have+and+where+you+put+them.",
+            status_code=303)
+    if part_line is not None:
+        return RedirectResponse(url=f"/purchases/{purchase.id}/edit?msg=Purchase+recorded.+The+part+is+listed+in+Parts.", status_code=303)
     return RedirectResponse(url=f"/purchases/{purchase.id}/edit?msg=Purchase+recorded", status_code=303)
 
 
@@ -271,6 +348,8 @@ def edit_purchase_form(
         "purchase": purchase,
         "receipt": receipt,
         "editable": is_editable(purchase),
+        "form_token": "",
+        "parts_line": shop_service.view_line(line) if (line := shop_service.purchase_line(db, purchase)) else None,
         **_form_context(db),
     })
 
@@ -292,6 +371,11 @@ async def update_purchase(
     shipping_cost: str = Form(""),
     other_fees: str = Form(""),
     payment_source: str = Form(""),
+    parts_track: str = Form(""),
+    parts_status: str = Form(""),
+    part_description: str = Form(""),
+    part_quantity: str = Form(""),
+    part_order_reference: str = Form(""),
     receipt: Optional[UploadFile] = File(None),
 ):
     from app.services.purchase_service import find_or_create_vendor
@@ -341,6 +425,17 @@ async def update_purchase(
     db.flush()
     db.expire(purchase, ["vendor", "unit"])
     changes = changes_between(before, purchase_snapshot(purchase))
+    # Tracking can be turned on after the fact. A purchase that already tracks a part keeps that one line: saving again
+    # never adds another (REQ-SO-14).
+    if parts_track and shop_service.purchase_line(db, purchase) is None:
+        try:
+            part_line, part_created = shop_service.track_purchase_part(
+                db, user, purchase, part_description.strip() or (description or "").strip(), part_quantity.strip() or "1",
+                "in_hand" if parts_status == "in_hand" else "delivery", part_order_reference, stock_number)
+        except shop_service.ShopError as e:
+            db.rollback()
+            return _err(f"/purchases/{purchase_id}/edit", f"Nothing was saved. {e}")
+        changes["parts_tracking"] = [None, _part_label(part_line, part_created)]
     if changes:
         add_event(db, purchase, user, PurchaseEventAction.edited, changes=changes)
 

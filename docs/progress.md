@@ -18,6 +18,20 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-11-13 — Parts bought on the purchase screen reach Parts in the same save (feature branch; not merged, not deployed)
+
+Found in the phone demo: a part bought through Record Purchase for a vehicle did not appear in Parts. Spec section 7 (SO-0.2), migration `so02` (three nullable/defaulted columns; no data change).
+
+- **Purchase form:** a PARTS category offers "list it in Parts" with **Awaiting delivery** (preselected) or **Already in hand**. The save records the purchase and transaction exactly as before and creates the outstanding parts line for the purchase's vehicle, linked to the purchase. In hand goes straight to the receiving step to confirm quantity and bin.
+- **Repeat-safe:** one parts line per purchase (unique); re-saving the purchase adds nothing. The Record Purchase form now carries a one-time token (`purchases.submission_token`), so the same form sent twice records one purchase and one transaction.
+- **Stays out:** ordinary expenses, parts purchases with tracking off, and anything whose Stock # matches no vehicle (refused before saving; no vehicle is created).
+- **Link, don't duplicate:** a part already entered in Parts under the same vendor and order number is adopted by the purchase.
+- **Decisions open:** DEC-SO-10..13 (automatic tracking, one part per purchase, later corrections, the new purchases column).
+- **Fixed after the first phone try (2026-11-13):** a refusal message containing "#" was cut off in the redirect ("To track this part, Stock"); it is now fully encoded, names the stock number typed, and says nothing was saved. Stock # now suggests the vehicles on file (unit number, year, make, model), and the placeholder no longer shows a made-up unit number.
+- **Tests:** `tests/test_shop_purchase_parts.py` (14); full suite 626 passed, 5 skipped including the PostgreSQL concurrency tests; `so02` up/down/up on the private cluster; the flow from New Purchase in headless Chromium at 390 px (20 checks).
+- **Owner retest on a laptop (2026-11-14, demo database): passed**, including correcting an existing purchase whose Stock # matched no vehicle and a fresh purchase through receiving.
+- **Still to retest: the Stock # vehicle suggestions on an iPhone.** They have not been checked on a physical phone since the fix.
+
 ### 2026-11-13 — Shop operations slice 1: parts ordering, shipments, receiving (feature branch; not merged, not deployed)
 
 Spec `docs/specs/shop-operations-spec.md` (SO-0.1). A **Parts** page per existing vehicle (`/shop/vehicles/{unit id}`, linked from the unit and vehicle-reconciliation pages and the menu for both roles): order lines (vendor, part, quantity, order reference; one order can hold lines for several vehicles), shipments with tracking and expected date (an order can ship in pieces), phone receiving of usable units into a named shelf or bin, and a per-vehicle view of ordered / usable received / outstanding / where stored.

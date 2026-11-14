@@ -37,12 +37,15 @@
   {% for s, n in v.shipments %}
     <p class="shop-ship">{{ n }} in shipment · {{ m.tracking(s) }} · {% if s.expected_date %}expected {{ m.when(s.expected_date) }}{% else %}no expected date{% endif %}</p>
   {% endfor %}
-  {% if v.outstanding and not v.shipments %}<p class="form-hint">No shipment recorded yet.</p>{% endif %}
+  {% set in_hand = line.fulfilment == 'in_hand' %}
+  {% if v.outstanding and in_hand %}<p class="shop-warn" id="state-{{ line.id }}">Already in hand: {{ v.outstanding }} not put away yet. Confirm how many and which bin.</p>
+  {% elif v.outstanding %}<p class="shop-ship" id="state-{{ line.id }}"><strong>Awaiting delivery.</strong>{% if not v.shipments %} No tracking recorded yet.{% endif %}</p>{% endif %}
+  {% if line.source_purchase %}<p class="form-hint">From purchase {{ line.source_purchase.purchase_id }}</p>{% endif %}
 
   {% if v.outstanding %}
-  <a class="btn btn-primary shop-big" href="/shop/lines/{{ line.id }}/receive">Receive</a>
+  <a class="btn btn-primary shop-big" href="/shop/lines/{{ line.id }}/receive">{{ 'Confirm quantity and bin' if in_hand else 'Receive' }}</a>
   {% set unshipped = line.quantity_ordered - line.quantity_cancelled - v.shipped %}
-  {% if unshipped > 0 %}
+  {% if unshipped > 0 and not in_hand %}
   <details class="shop-more">
     <summary>Add tracking / shipment</summary>
     <form method="post" action="/shop/lines/{{ line.id }}/shipments" class="shop-form">

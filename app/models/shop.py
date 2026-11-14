@@ -71,11 +71,18 @@ class ShopOrderLine(Base):
     cancelled_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     cancelled_at = Column(DateTime, nullable=True)
     cancel_reason = Column(Text, nullable=True)
+    # Set when the line was created (or adopted) from the Purchases form. Unique: one purchase tracks at most one line this
+    # way, so saving the purchase again can never add a second line (REQ-SO-14).
+    source_purchase_id = Column(Integer, ForeignKey("purchases.id"), nullable=True, unique=True)
+    # "delivery": the part is on its way. "in_hand": the buyer already has it and only quantity and bin need confirming.
+    # Either way it counts as outstanding until the receiving step records it.
+    fulfilment = Column(String(20), nullable=False, default="delivery")
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     order = relationship("ShopOrder", back_populates="lines")
     unit = relationship("Unit")
+    source_purchase = relationship("Purchase", foreign_keys=[source_purchase_id])
     receipts = relationship("ShopReceipt", back_populates="line", order_by="ShopReceipt.id")
     shipment_lines = relationship("ShopShipmentLine", back_populates="line", order_by="ShopShipmentLine.id")
     created_by = relationship("User", foreign_keys=[created_by_user_id])

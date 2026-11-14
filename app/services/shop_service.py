@@ -12,6 +12,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.enums import PurchaseCategory
 from app.models.purchase import Purchase
 from app.models.shop import ShopLocation, ShopOrder, ShopOrderLine, ShopReceipt, ShopShipment, ShopShipmentLine
 from app.models.unit import Unit
@@ -156,6 +157,75 @@ def add_line(db: Session, user: User, unit: Unit, vendor_name: str, description:
     db.add(line)
     db.flush()
     return line
+
+
+PARTS_CATEGORIES = frozenset(c for c in PurchaseCategory if c.name.startswith("parts_"))
+FULFILMENTS = ("delivery", "in_hand")
+
+
+def purchase_line(db: Session, purchase: Purchase) -> Optional[ShopOrderLine]:
+    """The parts line this purchase tracks, if any."""
+    return db.query(ShopOrderLine).filter(ShopOrderLine.source_purchase_id == purchase.id).first()
+
+
+def check_purchase_part(category: PurchaseCategory, unit: Optional[Unit], description: str, quantity, stock_number: str = "") -> None:
+    """Everything that can be refused about tracking a purchased part, checked before the purchase itself is saved."""
+    if category not in PARTS_CATEGORIES:
+        raise ShopError("Only a parts purchase can be tracked in Parts. Choose a PARTS category, or leave tracking off.")
+    if unit is None:
+        typed = (stock_number or "").strip()
+        raise ShopError((f"Stock number \"{typed}\" does not match a vehicle on file. " if typed else "No stock number was entered. ")
+                        + "To list a part in Parts, pick the vehicle from the Stock number suggestions, or type its unit number or full VIN.")
+    if not (description or "").strip():
+        raise ShopError("Enter the part description to track it in Parts.")
+    if len(description.strip()) > 200:
+        raise ShopError("That part description is too long.")
+    _whole(quantity, "Part quantity", 1)
+
+
+def track_purchase_part(db: Session, user: User, purchase: Purchase, description: str, quantity, fulfilment: str = "delivery",
+                        order_reference: str = "", stock_number: str = "") -> tuple:
+    """
+    Start (or adopt) the outstanding parts line for a purchase, in the same save as the purchase. Returns (line, created).
+
+    Repeat-safe: a purchase that already tracks a line gets that line back and nothing is written (REQ-SO-14). With an
+    order reference that matches an order already entered in Parts for the same vendor, an untracked line for the same
+    vehicle and part is adopted instead of duplicated; otherwise the new line joins that order. Writes shop_* rows only:
+    the purchase, its transaction and the unit are not changed (REQ-SO-07).
+    """
+    existing = purchase_line(db, purchase)
+    if existing is not None:
+        return existing, False
+    if fulfilment not in FULFILMENTS:
+        fulfilment = "delivery"
+    check_purchase_part(purchase.category, purchase.unit, description, quantity, stock_number or purchase.stock_number or "")
+    description, order_reference = description.strip(), (order_reference or "").strip()[:100]
+    qty = _whole(quantity, "Part quantity", 1)
+
+    order = None
+    if order_reference:
+        order = (db.query(ShopOrder)
+                 .filter(ShopOrder.vendor_id == purchase.vendor_id, ShopOrder.order_reference == order_reference)
+                 .order_by(ShopOrder.id).first())
+    line = None
+    if order is not None:
+        line = next((l for l in order.lines if l.unit_id == purchase.unit_id and l.source_purchase_id is None
+                     and l.description.strip().lower() == description.lower()), None)
+    if order is None:
+        order = ShopOrder(vendor_id=purchase.vendor_id, order_reference=order_reference, created_by_user_id=user.id)
+        db.add(order)
+        db.flush()
+    if order.purchase_id is None:        # an order already linked to another purchase keeps that link (DEC-SO-08)
+        order.purchase_id, order.purchase_linked_by_user_id, order.purchase_linked_at = purchase.id, user.id, datetime.utcnow()
+    if line is not None:                 # entered in Parts first: adopt it, keep its quantity and receipts
+        line.source_purchase_id = purchase.id
+        db.flush()
+        return line, False
+    line = ShopOrderLine(order_id=order.id, unit_id=purchase.unit_id, description=description, quantity_ordered=qty,
+                         quantity_cancelled=0, source_purchase_id=purchase.id, fulfilment=fulfilment, created_by_user_id=user.id)
+    db.add(line)
+    db.flush()
+    return line, True
 
 
 def cancel_remaining(db: Session, user: User, line: ShopOrderLine, reason: str) -> int:

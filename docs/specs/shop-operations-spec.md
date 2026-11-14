@@ -1,8 +1,10 @@
 # Shop Operations, Slice 1: Parts Ordering, Shipments and Receiving
 
-**Status:** Draft SO-0.1, 2026-11-13. Built on `feature/shop-operations` (migration `so01`). Not merged, not deployed.
-**Boundary:** shop records only. This slice writes to the `shop_*` tables and, when a new vendor name is typed, to `vendors`
-(the same find-or-create the Purchases form already uses). It never writes a purchase, transaction, unit, document or payment.
+**Status:** Draft SO-0.2, 2026-11-13. Built on `feature/shop-operations` (migrations `so01`, `so02`). Not merged, not deployed.
+**Boundary:** shop records only. Shop actions write to the `shop_*` tables and, when a new vendor name is typed, to `vendors`
+(the same find-or-create the Purchases form already uses). They never write a purchase, transaction, unit, document or payment.
+The Purchases form may start a parts line in the same save as the purchase (section 7); the purchase and its transaction are
+recorded exactly as before.
 **Next slice (not here):** required-parts readiness, repair stages, paint booth events.
 
 ## 1. Purpose
@@ -76,3 +78,35 @@ record: money stays in Purchases.
 Editing a line's description or quantity after entry (cancel the remainder and add a new line), moving a received part
 between bins, using up or installing a received part, required-parts lists and readiness, repair stages, paint booth events,
 parts cost per vehicle, golf-cart-specific wording, Excel export.
+
+## 7. Parts bought on the normal purchase screen (SO-0.2)
+
+**Problem found in use:** a part bought through Record Purchase for a vehicle never appeared in Parts, because the two were
+separate entries. Staff think "I bought a part", once.
+
+| ID | Requirement |
+|---|---|
+| REQ-SO-13 | **One save.** On the purchase form, a PARTS category offers "list it in Parts" with two states: **Awaiting delivery** (preselected once the box is ticked) and **Already in hand**. Saving the purchase creates the outstanding parts line for the purchase's vehicle, on an order for the purchase's vendor that is linked to the purchase. Part description defaults to the purchase's Notes / Description; quantity defaults to 1. Tracking and expected date are added later in Parts |
+| REQ-SO-14 | **One line per purchase.** A purchase tracks at most one parts line (unique in the database). Saving the purchase again, or forging the tracking fields on an edit, never adds or alters a line. Tracking may be turned on later from a purchase that has none, while the purchase is still editable |
+| REQ-SO-15 | **The same purchase form sent twice records one purchase.** The Record Purchase form carries a one-time token (`purchases.submission_token`, unique). A repeat records nothing and shows the existing purchase, so no second transaction exists either |
+| REQ-SO-16 | **Already in hand** still goes through the receiving step: after the save the person is taken to it to confirm how many usable units they have and which shelf or bin. Until then the units count as outstanding, labelled "in hand, not put away", never "awaiting delivery" |
+| REQ-SO-17 | **Link, don't duplicate.** With a vendor's order number that matches an order already entered in Parts for the same vendor: a line there for the same vehicle and the same part description (case-insensitive) is adopted by the purchase and keeps its own quantity and receipts; otherwise the new line joins that order. An order with no purchase link gets this purchase; an existing link is left alone |
+| REQ-SO-18 | **What stays out.** Tracking is refused, before anything is saved, for a non-PARTS category, for a Stock # that matches no vehicle on file, for a missing description or a quantity below 1. A parts purchase with tracking left off, and every ordinary expense, never reaches Parts. No vehicle is ever created by tracking |
+| REQ-SO-19 | **No accounting effect.** Tracking writes `shop_*` rows only. Purchase amount, category, unit link and the transaction are whatever the purchase form alone would have produced |
+
+| ID | Criterion |
+|---|---|
+| AC-SO-11 | A parts purchase for a vehicle saved with Awaiting delivery shows on that vehicle's Parts page as outstanding and awaiting delivery, without visiting Parts first |
+| AC-SO-12 | Saved with Already in hand, the next screen is the confirm step; after choosing a bin the vehicle shows the units stored there and nothing outstanding for that part |
+| AC-SO-13 | Sending the same new-purchase form twice leaves one purchase, one transaction, one parts line, and unchanged totals |
+| AC-SO-14 | Saving the purchase's edit form again (twice) leaves one parts line and unchanged totals |
+| AC-SO-15 | A part already entered in Parts under the same vendor and order number is linked, not listed twice |
+| AC-SO-16 | An ordinary expense, and a parts purchase with tracking off, do not appear in Parts |
+| AC-SO-17 | Tracking with no matching vehicle is refused and saves nothing |
+
+| ID | Question | Built now (provisional) |
+|---|---|---|
+| DEC-SO-10 | **Should every parts purchase for a vehicle be tracked automatically?** | No. The person ticks "list it in Parts"; left off, the purchase is an expense only. Automatic tracking would put shop supplies and old purchases' parts into the outstanding count |
+| DEC-SO-11 | **One part per purchase.** A single receipt often covers several parts | One tracked line per purchase from this form; further parts on the same receipt are added from the vehicle's Parts page with the same vendor and order number |
+| DEC-SO-12 | **After the save.** If the purchase's vehicle or vendor is corrected later, should the parts line follow? | No. The line stays where it was created; an administrator cancels its remainder and the part is re-entered |
+| DEC-SO-13 | **Repeat protection changes the purchases table** (one new nullable column). It also stops accidental double purchases that are not parts | Applies to every purchase entered through the form |
