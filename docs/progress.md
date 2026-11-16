@@ -25,6 +25,13 @@ Update this file as work is completed.
 - **Migration `so04`:** adds `shop_receipts.stored_inside_vehicle` (boolean, not null, default false) and replaces one check. `ck_shop_receipt_location` now also accepts "inside the vehicle", and a new `ck_shop_receipt_one_place` forbids both a bin and the vehicle, or the vehicle with no usable part. Existing receipts keep their meaning. Downgrade refuses while any receipt is stored inside a vehicle.
 - **Tests:** 14 new; full suite 709 passed, 5 skipped, with the PostgreSQL concurrency tests run. Migration upgrade, refused downgrade, clean downgrade and re-upgrade checked on an isolated PostgreSQL database seeded at `so03`.
 
+### 2026-11-16 — Transactions list paged (feature branch; not merged, not deployed)
+
+- **Transactions list:** 50 per page with Previous / Next and "Page X of Y", the same controls as Purchases. All six filters (type, line, revenue stream, review status, date from, date to) stay applied when changing page. A page number below 1 or past the end shows the nearest real page.
+- **Order:** newest first, as before. Transactions on the same date are now ordered by entry (latest entered first) so a row cannot appear on two pages or on none; before, their order within a date was not fixed.
+- **Unchanged:** the Excel export still returns every matching row; the list remains administrators only. No migration, no stylesheet change.
+- **Tests:** `tests/test_transaction_pagination.py` (9). Full suite 659 passed, 5 skipped. Also checked over HTTP against a throwaway PostgreSQL database with 137 made-up transactions and test accounts.
+
 ### 2026-11-16 — Shop Readiness list (approved 2026-11-18; feature branch, not merged, not deployed)
 
 - **What:** a new page, Shop Readiness (`/shop/readiness/`), open to any signed-in user like Parts. One shared list of up to five cars in progress. Each car shows its status, one next action (what, owner name, due date, overdue flag), its outstanding parts with the expected arrival when a shipment has one, and the bins holding parts already received. Cars can be reordered and taken off; actions are completed or cancelled with a reason. Nothing is deleted.
@@ -655,7 +662,7 @@ non-nullable in ORM models, causing schema drift between environments.
 | ~~Vendor UI~~ | ✅ Complete — 2026-03-14 |
 | ~~Dashboard cash warning~~ | ✅ Complete — 2026-03-14 |
 | Form validation feedback | Forms silently fail on missing required fields in some cases. No inline error messages yet. |
-| Pagination | Purchases list is paged (50 per page, 2026-10-24). Other list views still load all records. |
+| Pagination | Purchases (2026-10-24) and Transactions (2026-11-16, feature branch) are paged at 50 per page. Other list views still load all records. |
 | Duplicate transaction guard on sale edit | If a user edits sale_amount after save, the auto-created transaction will be stale. No warning is shown. |
 
 ### Phase 2 — Not started

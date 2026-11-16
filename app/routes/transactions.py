@@ -1,6 +1,7 @@
 import io
 from decimal import Decimal, InvalidOperation
 from typing import Optional
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request, Form
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
@@ -23,6 +24,8 @@ from app.models.enums import (
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
 
+PAGE_SIZE = 50
+
 
 def _d(val: str) -> Optional[Decimal]:
     try:
@@ -41,6 +44,7 @@ def list_transactions(
     review_status: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    page: int = 1,
 ):
     from datetime import date
     query = db.query(Transaction)
@@ -56,10 +60,30 @@ def list_transactions(
         query = query.filter(Transaction.transaction_date >= date.fromisoformat(date_from))
     if date_to:
         query = query.filter(Transaction.transaction_date <= date.fromisoformat(date_to))
-    txns = query.order_by(Transaction.transaction_date.desc()).all()
+    total = query.count()
+    pages = max(1, -(-total // PAGE_SIZE))
+    page = min(max(page, 1), pages)
+    # Newest first, as before. The id breaks ties between transactions on the
+    # same date so a row cannot appear on two pages or on none.
+    txns = (
+        query.order_by(Transaction.transaction_date.desc(), Transaction.id.desc())
+        .offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE).all()
+    )
+    # Filters carried on the Previous/Next links.
+    filters = {
+        "transaction_type": transaction_type, "business_line": business_line,
+        "revenue_stream": revenue_stream, "review_status": review_status,
+        "date_from": date_from, "date_to": date_to,
+    }
+    filter_query = urlencode({k: v for k, v in filters.items() if v})
     return templates.TemplateResponse("transactions/list.html", {
         "request": request,
         "transactions": txns,
+        "page": page,
+        "pages": pages,
+        "total": total,
+        "page_size": PAGE_SIZE,
+        "filter_query": filter_query,
         "type_filter": transaction_type or "",
         "business_line_filter": business_line or "",
         "revenue_stream_filter": revenue_stream or "",
