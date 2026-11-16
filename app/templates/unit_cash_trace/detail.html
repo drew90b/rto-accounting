@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% import "unit_cash_trace/_money.html" as m %}
+{% block title %}Cash trace {{ t.unit_id }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">Cash trace · {{ t.unit_id }}</h1>
+  <div class="page-header-actions"><a href="/finance/unit-trace/" class="btn btn-secondary">All units</a></div>
+</div>
+
+<form class="filter-bar" method="get">
+  <label>As of <input type="date" name="as_of" value="{{ t.as_of.isoformat() }}"></label>
+  <button type="submit" class="btn btn-secondary">Show</button>
+</form>
+{% if date_note %}<div class="alert alert-error">{{ date_note }}</div>{% endif %}
+
+<div class="card" id="summary">
+  <p><strong>{{ unit.year or '' }} {{ unit.make or '' }} {{ unit.model or '' }}</strong>
+    <span class="form-hint">· app status {{ unit.status.value | replace('_', ' ') if unit.status else 'unknown' }} · as of {{ t.as_of.isoformat() }}</span></p>
+  <p class="form-hint">Read-only. Each section below comes from a different source and they are never added together.</p>
+  <table>
+    <tbody>
+      <tr><th style="text-align:left;">Recorded purchase costs</th><td>{{ m.money(t.recorded_costs.total) }} <span class="form-hint">(what is recorded; incomplete, see below)</span></td></tr>
+      <tr id="confirmed-receipts"><th style="text-align:left;">Confirmed receipts</th>
+        <td><span class="badge badge-gray">Not established</span> <span class="form-hint">No Frazer link is confirmed, so no receipt is confirmed for this unit.</span></td></tr>
+      <tr id="lifetime-payback"><th style="text-align:left;">Lifetime payback</th>
+        <td><span class="badge badge-gray">Unknown</span></td></tr>
+    </tbody>
+  </table>
+  <ul>{% for r in t.payback_reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+</div>
+
+{# --- Conflicts and missing history: shown before any figures so they are not missed --- #}
+<div class="card" id="gaps">
+  <h2 class="card-title">Conflicts and missing history</h2>
+  {% if t.conflicts %}
+  <div class="alert alert-error" id="conflicts">
+    <strong>{{ t.conflicts | length }} conflicting Frazer entr{{ 'y' if t.conflicts | length == 1 else 'ies' }}</strong>, left out of every total until resolved (DEC-42):
+    <ul>{% for c in t.conflicts %}<li>Sequential ID {{ c.sequential_id }}: {{ c.versions }} different versions across {{ c.uploads | join(', ') }}</li>{% endfor %}</ul>
+  </div>
+  {% else %}<p class="form-hint" id="no-conflicts">No conflicting Frazer entries.</p>{% endif %}
+  {% if t.proposed_receipts and t.proposed_receipts.coverage_start %}
+  <div class="alert alert-error" id="history-gap">Payment entries in the app start {{ t.proposed_receipts.coverage_start.isoformat() }}.
+    Anything paid before that exists only inside Frazer's cumulative figures and is not traced here.</div>
+  {% elif t.match.status == 'proposed' %}
+  <div class="alert alert-error" id="history-gap">No Frazer payment export covers this vehicle yet, so no payment is traced entry by entry.</div>
+  {% endif %}
+  <ul>
+    {% for f in t.flags if f.code not in ('match_proposed', 'conflicting_versions', 'history_starts') %}
+    <li data-flag="{{ f.code }}">{{ f.message }}</li>
+    {% endfor %}
+  </ul>
+</div>
+
+{# --- 1. Recorded purchase costs --- #}
+<div class="card" id="costs">
+  <h2 class="card-title">Recorded purchase costs</h2>
+  <p class="form-hint">From purchases linked to this unit only. Not the purchases' copy transactions and not the unit's acquisition-cost field, which would count the same money twice. Blank shipping or fees are unknown, not zero.</p>
+  <div class="table-container">
+    <table>
+      <thead><tr><th>Purchase</th><th>Date</th><th>Kind</th><th>Amount</th><th>Shipping</th><th>Other fees</th><th>Receipt</th></tr></thead>
+      <tbody>
+        {% for l in t.recorded_costs.lines %}
+        <tr><td>{{ l.purchase_id }}</td><td>{{ m.day(l.purchase_date) }}</td><td>{{ l.kind }}</td><td>{{ m.money(l.amount) }}</td>
+          <td>{{ m.money(l.shipping_cost) }}</td><td>{{ m.money(l.other_fees) }}</td>
+          <td>{% if l.receipt_attached %}<span class="badge badge-green">Yes</span>{% else %}<span class="badge badge-red">No</span>{% endif %}</td></tr>
+        {% else %}
+        <tr><td colspan="7" class="empty-cell">No purchase is linked to this unit.</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><th colspan="3" style="text-align:left;">Acquisition</th><td colspan="4">{{ m.money(t.recorded_costs.acquisition) }}</td></tr>
+        <tr><th colspan="3" style="text-align:left;">Parts</th><td colspan="4">{{ m.money(t.recorded_costs.parts) }}</td></tr>
+        <tr><th colspan="3" style="text-align:left;">Other</th><td colspan="4">{{ m.money(t.recorded_costs.other) }}</td></tr>
+        <tr><th colspan="3" style="text-align:left;">Recorded total</th><td colspan="4"><strong id="cost-total">{{ m.money(t.recorded_costs.total) }}</strong></td></tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+
+{# --- 2. Frazer match --- #}
+<div class="card" id="match">
+  <h2 class="card-title">Frazer match</h2>
+  <p>
+    {% if t.match.status == 'proposed' %}<span class="badge badge-yellow">Proposed, not confirmed</span> Frazer stock <strong>{{ t.match.stock }}</strong>
+    {% elif t.match.status == 'ambiguous' %}<span class="badge badge-orange">Ambiguous</span>
+    {% else %}<span class="badge badge-gray">No lead</span>{% endif %}
+  </p>
+  <p>{{ t.match.basis }}</p>
+  {% if t.match.tags %}<p class="form-hint">Purchase tag{{ 's' if t.match.tags | length > 1 }}: {{ t.match.tags | join(', ') }}</p>{% endif %}
+  {% if t.match.status == 'ambiguous' and t.match.candidates %}<p class="form-hint">Frazer stocks with a VIN ending in the tag: {{ t.match.candidates | join(', ') }}</p>{% endif %}
+  <p class="form-hint">A VIN ending is a lead, not an identity. A link is confirmed only when an admin checks the full VIN against an authoritative vehicle record; that step is not built yet.</p>
+</div>
+
+{% if t.match.status != 'proposed' %}
+<div class="card" id="no-frazer"><p>No Frazer receipts, fees or reported figures are shown: without a single proposed match, Frazer records cannot be tied to this unit.</p></div>
+{% else %}
+
+{# --- 3. Receipts on the proposed match --- #}
+{% set r = t.proposed_receipts %}
+<div class="card" id="receipts">
+  <h2 class="card-title">Receipts on the proposed match <span class="badge badge-yellow">Not confirmed</span></h2>
+  <p class="form-hint">Frazer payment entries for stock {{ t.match.stock }}, each counted once by Sequential ID however many uploads repeat it. These are not confirmed unit receipts.</p>
+  <p id="coverage">Payment exports cover <strong>{{ m.day(r.coverage_start) }}</strong> to <strong>{{ m.day(r.coverage_end) }}</strong>.</p>
+  <div class="table-container">
+    <table>
+      <thead><tr><th>Sequential ID</th><th>Date</th><th>Description</th><th>Amount</th><th>Contract</th><th>Interest</th><th>Fees</th><th>Other</th><th>Seen in</th></tr></thead>
+      <tbody>
+        {% for e in r.entries %}
+        <tr><td>{{ e.sequential_id }}</td><td>{{ m.day(e.transaction_date) }}</td><td>{{ e.description }}</td><td>{{ m.money(e.amount) }}</td>
+          <td>{{ m.money(e.applied.contract) }}</td><td>{{ m.money(e.applied.interest) }}</td><td>{{ m.money(e.applied.fees) }}</td><td>{{ m.money(e.applied.other) }}</td>
+          <td>{{ e.uploads | join(', ') }}{% if e.uploads | length > 1 %} <span class="badge badge-blue">counted once</span>{% endif %}</td></tr>
+        {% else %}
+        <tr><td colspan="9" class="empty-cell">No payment entries in the exports on file.</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr><th colspan="3" style="text-align:left;">Traced receipts (proposed)</th><td><strong id="receipts-total">{{ m.money(r.total) }}</strong></td>
+          <td>{{ m.money(r.applied.contract) }}</td><td>{{ m.money(r.applied.interest) }}</td><td>{{ m.money(r.applied.fees) }}</td><td>{{ m.money(r.applied.other) }}</td><td></td></tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+
+{# --- 4. Assessed fees --- #}
+<div class="card" id="fees">
+  <h2 class="card-title">Fees assessed</h2>
+  <p class="form-hint">Charges Frazer put on the account. Not cash received, and not added to receipts.</p>
+  <ul>
+    {% for e in t.assessed_fees.entries %}<li>{{ e.sequential_id }} · {{ m.day(e.transaction_date) }} · {{ e.description }} · {{ m.money(e.amount) }}</li>
+    {% else %}<li class="form-hint">None in the exports on file.</li>{% endfor %}
+  </ul>
+  <p>Total assessed: <strong id="fees-total">{{ m.money(t.assessed_fees.total) }}</strong></p>
+</div>
+
+{# --- 5. Reported by Frazer --- #}
+<div class="card" id="reported">
+  <h2 class="card-title">Reported by Frazer</h2>
+  <p class="form-hint">Frazer's own figures, as reported. Not traced, never added to receipts. Whether cumulative payments include the down payment is not confirmed (DEC-37).</p>
+  {% set rep = t.reported_by_frazer %}
+  {% if rep %}
+  <p class="form-hint">Latest contract snapshot {{ rep.upload_id }}, dated {{ m.day(rep.snapshot_date) }} ({{ rep.snapshots_seen }} snapshot{{ 's' if rep.snapshots_seen != 1 }} on file). Sale date {{ rep.sale_date or 'Unknown' }}.</p>
+  <table>
+    <tbody>
+      <tr><th style="text-align:left;">Sales price</th><td>{{ m.money(rep.values.sales_price) }}</td></tr>
+      <tr><th style="text-align:left;">Down payment</th><td>{{ m.money(rep.values.down_payment) }}</td></tr>
+      <tr><th style="text-align:left;">Amount financed</th><td>{{ m.money(rep.values.amount_financed) }}</td></tr>
+      <tr><th style="text-align:left;">Cumulative payments received</th><td id="reported-cumulative">{{ m.money(rep.values.total_payments_received) }}</td></tr>
+      <tr><th style="text-align:left;">Unpaid balance</th><td>{{ m.money(rep.values.balance) }}</td></tr>
+      <tr><th style="text-align:left;">Fees owed</th><td>{{ m.money(rep.values.fees_owed) }}</td></tr>
+    </tbody>
+  </table>
+  {% else %}<p>Frazer lists no contract snapshot for stock {{ t.match.stock }}.</p>{% endif %}
+  <p>Frazer's vehicle cost: {{ m.money(t.frazer_vehicle_cost) }} <span class="form-hint">(Frazer's figure; not added to the app's recorded costs)</span></p>
+</div>
+{% endif %}
+{% endblock %}

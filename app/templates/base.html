@@ -53,6 +53,7 @@
       <a href="/finance/review/" class="{% if '/finance/review' in request.url.path %}active{% endif %}">Monthly Review</a>
       <a href="/finance/frazer/" class="{% if '/finance/frazer' in request.url.path %}active{% endif %}">Frazer Intake</a>
       <a href="/finance/opening/" class="{% if '/finance/opening' in request.url.path %}active{% endif %}">Opening Snapshot</a>
+      <a href="/finance/unit-trace/" class="{% if '/finance/unit-trace' in request.url.path %}active{% endif %}">Unit Cash Trace</a>
       {% elif user %}
       <div class="sidebar-section">Purchases</div>
       <a href="/purchases/new" class="{% if request.url.path == '/purchases/new' %}active{% endif %}">New Purchase</a>

@@ -1,0 +1,5 @@
+{# Unknown is shown as "Unknown", never as $0.00. #}
+{% macro money(v) -%}
+{%- if v is none -%}<span class="badge badge-gray">Unknown</span>{%- else -%}${{ "{:,.2f}".format(v | float) }}{%- endif -%}
+{%- endmacro %}
+{% macro day(d) -%}{{ d.isoformat() if d else 'Unknown' }}{%- endmacro %}

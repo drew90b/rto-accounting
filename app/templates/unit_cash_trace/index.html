@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Unit Cash Trace{% endblock %}
+{% block content %}
+<div class="page-header"><h1 class="page-title">Unit Cash Trace</h1></div>
+
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+<div class="card">
+  <p>Pick a unit to see what it cost and what came back for it, from the records that exist today.
+  This page only reads. It confirms nothing and changes nothing.</p>
+</div>
+
+<div class="table-container">
+  <table>
+    <thead><tr><th>Unit</th><th>Vehicle</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      {% for u in units %}
+      <tr>
+        <td>{{ u.unit_id }}</td>
+        <td>{{ u.year or '' }} {{ u.make or '' }} {{ u.model or '' }}</td>
+        <td>{{ u.status.value | replace('_', ' ') | title if u.status else '' }}</td>
+        <td><a href="/finance/unit-trace/{{ u.id }}" class="btn btn-sm btn-secondary">Trace</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="empty-cell">No units yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
