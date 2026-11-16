@@ -21,12 +21,17 @@
     <tbody>
       <tr><th style="text-align:left;">Recorded purchase costs</th><td>{{ m.money(t.recorded_costs.total) }} <span class="form-hint">(what is recorded; incomplete, see below)</span></td></tr>
       <tr id="confirmed-receipts"><th style="text-align:left;">Confirmed receipts</th>
-        <td><span class="badge badge-gray">Not established</span> <span class="form-hint">No Frazer link is confirmed, so no receipt is confirmed for this unit.</span></td></tr>
+        {% if t.confirmed_receipts is not none %}
+        <td>{{ m.money(t.confirmed_receipts) }} <span class="form-hint">(exact full-VIN match; payment entries {{ m.day(t.proposed_receipts.coverage_start) }} to {{ m.day(t.proposed_receipts.coverage_end) }})</span></td>
+        {% else %}
+        <td><span class="badge badge-gray">Not established</span> <span class="form-hint">{% if t.match.status == 'proposed' %}Only a VIN ending matches, so the receipts below are not the unit's confirmed receipts.{% else %}No Frazer vehicle is identified for this unit.{% endif %}</span></td>
+        {% endif %}</tr>
       <tr id="lifetime-payback"><th style="text-align:left;">Lifetime payback</th>
-        <td><span class="badge badge-gray">Unknown</span></td></tr>
+        {% if t.lifetime_payback == 'unknown' %}<td><span class="badge badge-gray">Unknown</span> <span class="form-hint">history is incomplete</span></td>
+        {% else %}<td><strong>{{ m.money(t.lifetime_payback) }}</strong> <span class="form-hint">confirmed receipts minus recorded costs, before labour (not recorded)</span></td>{% endif %}</tr>
     </tbody>
   </table>
-  <ul>{% for r in t.payback_reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+  {% if t.payback_reasons %}<p class="form-hint">Why payback is unknown:</p><ul>{% for r in t.payback_reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
 </div>
 
 {# --- Conflicts and missing history: shown before any figures so they are not missed --- #}
@@ -38,14 +43,14 @@
     <ul>{% for c in t.conflicts %}<li>Sequential ID {{ c.sequential_id }}: {{ c.versions }} different versions across {{ c.uploads | join(', ') }}</li>{% endfor %}</ul>
   </div>
   {% else %}<p class="form-hint" id="no-conflicts">No conflicting Frazer entries.</p>{% endif %}
-  {% if t.proposed_receipts and t.proposed_receipts.coverage_start %}
+  {% if 'history_starts' in flag_codes %}
   <div class="alert alert-error" id="history-gap">Payment entries in the app start {{ t.proposed_receipts.coverage_start.isoformat() }}.
     Anything paid before that exists only inside Frazer's cumulative figures and is not traced here.</div>
-  {% elif t.match.status == 'proposed' %}
+  {% elif t.match.status in ('exact', 'proposed') and not (t.proposed_receipts and t.proposed_receipts.coverage_start) %}
   <div class="alert alert-error" id="history-gap">No Frazer payment export covers this vehicle yet, so no payment is traced entry by entry.</div>
   {% endif %}
   <ul>
-    {% for f in t.flags if f.code not in ('match_proposed', 'conflicting_versions', 'history_starts') %}
+    {% for f in t.flags if f.code not in ('match_exact', 'match_proposed', 'conflicting_versions', 'history_starts') %}
     <li data-flag="{{ f.code }}">{{ f.message }}</li>
     {% endfor %}
   </ul>
@@ -81,25 +86,32 @@
 <div class="card" id="match">
   <h2 class="card-title">Frazer match</h2>
   <p>
-    {% if t.match.status == 'proposed' %}<span class="badge badge-yellow">Proposed, not confirmed</span> Frazer stock <strong>{{ t.match.stock }}</strong>
-    {% elif t.match.status == 'ambiguous' %}<span class="badge badge-orange">Ambiguous</span>
+    {% if t.match.status == 'exact' %}<span class="badge badge-green">Exact full VIN</span> Frazer stock <strong>{{ t.match.stock }}</strong>
+    {% elif t.match.status == 'proposed' %}<span class="badge badge-yellow">Proposed: VIN ending only</span> Frazer stock <strong>{{ t.match.stock }}</strong>
+    {% elif t.match.status == 'ambiguous' %}<span class="badge badge-orange">Ambiguous, left unresolved</span>
     {% else %}<span class="badge badge-gray">No lead</span>{% endif %}
   </p>
   <p>{{ t.match.basis }}</p>
   {% if t.match.tags %}<p class="form-hint">Purchase tag{{ 's' if t.match.tags | length > 1 }}: {{ t.match.tags | join(', ') }}</p>{% endif %}
   {% if t.match.status == 'ambiguous' and t.match.candidates %}<p class="form-hint">Frazer stocks with a VIN ending in the tag: {{ t.match.candidates | join(', ') }}</p>{% endif %}
-  <p class="form-hint">A VIN ending is a lead, not an identity. A link is confirmed only when an admin checks the full VIN against an authoritative vehicle record; that step is not built yet.</p>
+  {% if unit.vin_serial %}<p class="form-hint">Unit VIN: <span class="vr-vin">{{ unit.vin_serial }}</span></p>{% endif %}
+  <p class="form-hint">An exact full VIN on one app unit and one Frazer vehicle identifies the vehicle. A five-character ending is only a lead.</p>
 </div>
 
-{% if t.match.status != 'proposed' %}
-<div class="card" id="no-frazer"><p>No Frazer receipts, fees or reported figures are shown: without a single proposed match, Frazer records cannot be tied to this unit.</p></div>
+{% if t.match.status not in ('exact', 'proposed') %}
+<div class="card" id="no-frazer"><p>No Frazer receipts, fees or reported figures are shown: without one exact or proposed match, Frazer records cannot be tied to this unit.</p></div>
 {% else %}
 
 {# --- 3. Receipts on the proposed match --- #}
 {% set r = t.proposed_receipts %}
 <div class="card" id="receipts">
+  {% if t.match.status == 'exact' %}
+  <h2 class="card-title">Receipts <span class="badge badge-green">Exact VIN match</span></h2>
+  <p class="form-hint">Frazer payment entries for stock {{ t.match.stock }}, each counted once by Sequential ID however many uploads repeat it.</p>
+  {% else %}
   <h2 class="card-title">Receipts on the proposed match <span class="badge badge-yellow">Not confirmed</span></h2>
   <p class="form-hint">Frazer payment entries for stock {{ t.match.stock }}, each counted once by Sequential ID however many uploads repeat it. These are not confirmed unit receipts.</p>
+  {% endif %}
   <p id="coverage">Payment exports cover <strong>{{ m.day(r.coverage_start) }}</strong> to <strong>{{ m.day(r.coverage_end) }}</strong>.</p>
   <div class="table-container">
     <table>
@@ -114,7 +126,7 @@
         {% endfor %}
       </tbody>
       <tfoot>
-        <tr><th colspan="3" style="text-align:left;">Traced receipts (proposed)</th><td><strong id="receipts-total">{{ m.money(r.total) }}</strong></td>
+        <tr><th colspan="3" style="text-align:left;">Traced receipts{{ ' (proposed)' if t.match.status == 'proposed' }}</th><td><strong id="receipts-total">{{ m.money(r.total) }}</strong></td>
           <td>{{ m.money(r.applied.contract) }}</td><td>{{ m.money(r.applied.interest) }}</td><td>{{ m.money(r.applied.fees) }}</td><td>{{ m.money(r.applied.other) }}</td><td></td></tr>
       </tfoot>
     </table>

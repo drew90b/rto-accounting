@@ -10,7 +10,7 @@ from app.models.frazer_intake import FrazerSourceRow, FrazerUpload
 from app.models.purchase import Purchase
 from app.models.transaction import Transaction
 from app.models.unit import Unit
-from tests.test_unit_cash_trace import (STOCK, buy, ctx, make_unit, pay, row, terrain, upload)  # noqa: F401
+from tests.test_unit_cash_trace import (STOCK, buy, corolla, ctx, make_unit, pay, row, terrain, upload)  # noqa: F401
 
 URL = "/finance/unit-trace/{}?as_of=2026-11-16"
 
@@ -59,7 +59,7 @@ def test_confirmed_receipts_blank_and_payback_unknown(admin_client, ctx):
     assert "Not established" in confirmed and "$" not in confirmed
     payback = re.search(r'id="lifetime-payback">(.*?)</tr>', summary, re.S).group(1)
     assert "Unknown" in payback and "$" not in payback
-    assert "not confirmed" in text(summary) and "DEC-37" in text(summary)
+    assert "No exact full-VIN match" in text(summary) and "DEC-37" in text(summary)
 
 
 def test_missing_history_and_blanks_are_visible(admin_client, ctx):
@@ -144,4 +144,31 @@ def test_page_writes_nothing_and_accepts_no_posts(admin_client, ctx):
     assert counts() == before
     assert admin_client.post(f"/finance/unit-trace/{u.id}").status_code == 405
     html = admin_client.get(URL.format(u.id)).text.split('<div class="page-header">', 1)[1]   # page body only
-    assert 'method="post"' not in html.lower() and "Confirm" not in html.replace("confirmed", "").replace("Confirmed", "")
+    assert 'method="post"' not in html.lower()
+
+
+def test_exact_vin_match_page_shows_confirmed_receipts_and_payback(admin_client, ctx):
+    u = corolla(ctx)
+    html = admin_client.get(URL.format(u.id)).text
+    assert "Exact full VIN" in section(html, "match")
+    summary = section(html, "summary")
+    confirmed = re.search(r'id="confirmed-receipts">(.*?)</tr>', summary, re.S).group(1)
+    assert "$1,200.00" in confirmed and "2026-11-02" in confirmed and "Not established" not in confirmed
+    payback = text(re.search(r'id="lifetime-payback">(.*?)</tr>', summary, re.S).group(1))
+    assert "-$2,170.00" in payback
+    assert "before labour" in payback and "Why payback is unknown" not in summary
+    receipts = section(html, "receipts")
+    assert "Exact VIN match" in receipts and "Not confirmed" not in receipts
+    assert re.search(r'id="receipts-total">\$1,200\.00<', receipts)
+    assert re.search(r'id="fees-total">\$25\.00<', section(html, "fees"))
+    assert "$6,000.00" in text(section(html, "reported"))          # Frazer balance shown apart
+    assert "$6,000.00" not in receipts and "$6,000.00" not in section(html, "costs")
+
+
+def test_exact_vin_match_with_old_sale_shows_payback_unknown(admin_client, ctx):
+    u = corolla(ctx, sale_date="2026-06-01")
+    html = admin_client.get(URL.format(u.id)).text
+    summary = section(html, "summary")
+    assert "$1,200.00" in summary and "Why payback is unknown" in summary
+    assert "Unknown" in re.search(r'id="lifetime-payback">(.*?)</tr>', summary, re.S).group(1)
+    assert 'id="history-gap"' in section(html, "gaps")

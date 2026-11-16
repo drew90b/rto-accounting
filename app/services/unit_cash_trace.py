@@ -10,22 +10,30 @@ Where each figure comes from, and why nothing else is used:
                             shipping and other fees where they are recorded. NOT the purchase's
                             transaction (a copy with the same amount) and NOT units.acquisition_cost
                             (repeats the acquisition purchase); either would count the cost twice.
-  Frazer match              The app keeps no VIN or Frazer stock number for most units. The only bridge
-                            is the purchase tag (purchases.stock_number), which by habit holds the last
-                            five characters of the VIN. A tag that matches the end of exactly one Frazer
-                            VIN, used by no other unit, is a PROPOSED match: a lead, not an identity.
-                            Ambiguous or missing matches give no Frazer figures at all.
+  Frazer match              Two paths, tried in this order:
+                            EXACT     the unit's full VIN (units.vin_serial) equals the VIN of exactly one
+                                      Frazer stock, that stock carries no other VIN, and no other unit has
+                                      that VIN. This identifies the vehicle; its receipts are the unit's.
+                            PROPOSED  only when the unit has no VIN: the purchase tag (purchases.stock_number,
+                                      by habit the last five VIN characters) ends exactly one Frazer VIN,
+                                      no other unit uses that tag and no other unit's VIN is that VIN.
+                                      A lead, not an identity: receipts are shown apart, never confirmed.
+                            Anything else is AMBIGUOUS (left unresolved) or NONE. Neither gives any
+                            Frazer figures.
   Traced receipts           Frazer payment entries for the matched stock, counted once by Sequential ID
                             however many uploads repeat them. An ID seen with different content in two
-                            uploads is a conflict: listed, flagged, left out of every total. Receipts on a
-                            proposed match are reported apart from the confirmed unit totals.
+                            uploads is a conflict: listed, flagged, left out of every total. On an exact
+                            match they are the confirmed receipts; on a proposed match they are reported
+                            apart and confirmed receipts stay None.
   Assessed fees             Frazer fee-assessment entries (for example Late Fee). Charges, not cash.
   Reported by Frazer        The latest customer-balance snapshot: down payment, cumulative payments
                             received, unpaid balance, fees owed. Cumulative figures are as Frazer reports
                             them (their meaning is DEC-37) and are never added to traced receipts.
 
-Unknown values are None, never 0. Lifetime payback is "unknown" until the match is confirmed, the
-payment history before the first Frazer export is available entry by entry, and the cost is complete.
+Unknown values are None, never 0. Lifetime payback (confirmed receipts minus recorded costs) is given only
+when history is complete: an exact match, no conflicting entries, entry-by-entry payments from the sale
+date on, and an acquisition purchase with no blank cost fields. Otherwise it is "unknown", with reasons.
+Labour is never recorded, so a known payback is still "before labour" (flag no_labour).
 """
 from __future__ import annotations
 
@@ -88,7 +96,7 @@ class RecordedCosts:
 
 @dataclass
 class FrazerMatch:
-    status: str                    # proposed | ambiguous | none
+    status: str                    # exact | proposed | ambiguous | none
     stock: Optional[str]
     tags: list[str]
     basis: str
@@ -143,16 +151,17 @@ class UnitCashTrace:
     as_of: date
     recorded_costs: RecordedCosts
     match: FrazerMatch
-    # Confirmed unit totals: only what is tied to the unit directly. No receipt is confirmed until a
-    # Frazer match is confirmed, so confirmed receipts are None ("not established"), not zero.
+    # Confirmed unit totals: only what is tied to the unit directly. Receipts are confirmed only on an
+    # exact full-VIN match; otherwise confirmed receipts are None ("not established"), not zero.
     confirmed_receipts: Optional[Decimal]
-    # On a proposed match only; never folded into the confirmed totals.
+    # The Frazer entries for the matched stock (exact or proposed). On a proposed match they are never
+    # folded into the confirmed totals. Named for the original proposed-only case.
     proposed_receipts: Optional[Receipts]
     assessed_fees: Optional[AssessedFees]
     reported_by_frazer: Optional[FrazerReported]
     frazer_vehicle_cost: Optional[Decimal]
     conflicts: list[Conflict]
-    lifetime_payback: str          # always "unknown" in this version
+    lifetime_payback: object       # Decimal (receipts minus recorded costs) or the string "unknown"
     payback_reasons: list[str]
     flags: list[Flag]
 
@@ -265,26 +274,61 @@ def _frazer_vins(db: Session, as_of: date) -> dict:
     return out
 
 
-def _match(db: Session, unit: Unit, as_of: date, flags: list[Flag]) -> FrazerMatch:
-    tags = sorted({t for (s,) in db.query(Purchase.stock_number).filter(Purchase.unit_id == unit.id) if (t := _tag(s))})
-    if not tags:
-        flags.append(Flag("no_tag", f"No purchase for this unit carries a {TAG_LENGTH}-character tag; "
-                                    "there is no lead to a Frazer record."))
-        return FrazerMatch("none", None, [], f"No {TAG_LENGTH}-character purchase tag.")
+def _vin(v) -> Optional[str]:
+    v = (v or "").strip().upper()
+    return v or None
 
+
+def _exact_match(db: Session, unit: Unit, vin: str, vins: dict, flags: list[Flag]) -> FrazerMatch:
+    stocks = sorted(s for s, vs in vins.items() if vin in vs)
+    twins = [u for (u,) in db.query(Unit.vin_serial).filter(Unit.id != unit.id, Unit.vin_serial.isnot(None))
+             if _vin(u) == vin]
+    if len(stocks) == 1 and len(vins[stocks[0]]) == 1 and not twins:
+        flags.append(Flag("match_exact", f"Frazer stock {stocks[0]} has this unit's full VIN, and no other unit or "
+                                         "Frazer vehicle does."))
+        return FrazerMatch("exact", stocks[0], [], "The full VIN matches one Frazer vehicle and one app unit.", stocks)
+    if not stocks:
+        flags.append(Flag("no_frazer_match", "No Frazer vehicle has this unit's full VIN."))
+        return FrazerMatch("none", None, [], "No Frazer vehicle has the unit's full VIN.")
+    reasons = []
+    if len(stocks) > 1:
+        reasons.append(f"{len(stocks)} Frazer stocks carry this VIN")
+    if any(len(vins[s]) > 1 for s in stocks):
+        reasons.append("the Frazer stock is listed with more than one VIN")
+    if twins:
+        reasons.append("another unit has the same VIN")
+    flags.append(Flag("match_ambiguous", "Left unresolved; no Frazer figures are used: " + "; ".join(reasons) + "."))
+    return FrazerMatch("ambiguous", None, [], "; ".join(reasons), stocks)
+
+
+def _match(db: Session, unit: Unit, as_of: date, flags: list[Flag]) -> FrazerMatch:
     vins = _frazer_vins(db, as_of)
     for stock, vs in vins.items():
         if len(vs) > 1:
             flags.append(Flag("frazer_vin_conflict", f"Frazer stock {stock} is listed with more than one VIN."))
+
+    vin = _vin(unit.vin_serial)
+    if vin:
+        return _exact_match(db, unit, vin, vins, flags)
+
+    tags = sorted({t for (s,) in db.query(Purchase.stock_number).filter(Purchase.unit_id == unit.id) if (t := _tag(s))})
+    if not tags:
+        flags.append(Flag("no_tag", f"The unit has no VIN and no purchase carries a {TAG_LENGTH}-character tag; "
+                                    "there is no lead to a Frazer record."))
+        return FrazerMatch("none", None, [], f"No VIN and no {TAG_LENGTH}-character purchase tag.")
+
     candidates = sorted(s for s, vs in vins.items() if any(v.endswith(t) for v in vs for t in tags))
 
-    # Other units whose purchases carry one of these tags make the lead ambiguous.
+    # Other units whose purchases carry one of these tags, or whose VIN is a candidate's VIN, make it ambiguous.
     other_units = {u for (u,) in db.query(Purchase.unit_id).filter(
         Purchase.unit_id.isnot(None), Purchase.unit_id != unit.id,
         Purchase.stock_number.isnot(None)).filter(
         Purchase.stock_number.in_(tags + [t.lower() for t in tags])).distinct()}
+    candidate_vins = {v for s in candidates for v in vins[s]}
+    claimed = [u for (u,) in db.query(Unit.vin_serial).filter(Unit.id != unit.id, Unit.vin_serial.isnot(None))
+               if _vin(u) in candidate_vins]
 
-    if len(candidates) == 1 and len(tags) == 1 and not other_units:
+    if len(candidates) == 1 and len(tags) == 1 and not other_units and not claimed:
         flags.append(Flag("match_proposed",
                           f"Frazer stock {candidates[0]} is a proposed match: its VIN ends in the purchase tag "
                           f"{tags[0]}. A VIN ending is a lead, not a confirmed identity."))
@@ -301,7 +345,9 @@ def _match(db: Session, unit: Unit, as_of: date, flags: list[Flag]) -> FrazerMat
         reasons.append(f"the unit's purchases carry {len(tags)} different tags")
     if other_units:
         reasons.append(f"{len(other_units)} other unit(s) use the same tag")
-    flags.append(Flag("match_ambiguous", "No Frazer figures are used: " + "; ".join(reasons) + "."))
+    if claimed:
+        reasons.append("another unit already has that full VIN")
+    flags.append(Flag("match_ambiguous", "Left unresolved; no Frazer figures are used: " + "; ".join(reasons) + "."))
     return FrazerMatch("ambiguous", None, tags, "; ".join(reasons), candidates)
 
 
@@ -391,6 +437,34 @@ def _vehicle_cost(db: Session, stock: str, as_of: date, costs: RecordedCosts, fl
     return cost
 
 
+def _payback_gaps(match, receipts, conflicts, reported, costs, as_of) -> list[str]:
+    """Why lifetime payback cannot be given. Empty means the history is complete."""
+    gaps = []
+    if match.status != "exact":
+        gaps.append("No exact full-VIN match, so no receipt is a confirmed unit receipt.")
+    if receipts is None or receipts.coverage_start is None:
+        gaps.append("No payment history is available entry by entry.")
+    else:
+        sale = _date(reported.sale_date) if reported else None
+        if sale is None:
+            gaps.append("The sale date is not known, so it cannot be shown that payments are complete.")
+        elif receipts.coverage_start > sale:
+            gaps.append(f"Payments before {receipts.coverage_start.isoformat()} (sale {sale.isoformat()}) are not "
+                        "available entry by entry; they exist only in Frazer's cumulative figures (DEC-37).")
+        if receipts.coverage_end is None or receipts.coverage_end < as_of:
+            gaps.append(f"No payment export covers {receipts.coverage_end.isoformat() if receipts.coverage_end else 'the period'}"
+                        f" to {as_of.isoformat()}.")
+    if receipts is not None and receipts.total is None:
+        gaps.append("Some Frazer payment amounts are blank.")
+    if conflicts:
+        gaps.append("Some Frazer entries conflict between uploads and are left out.")
+    if not any(l.kind == "acquisition" for l in costs.lines):
+        gaps.append("No acquisition purchase is recorded.")
+    if any(l.shipping_cost is None or l.other_fees is None for l in costs.lines):
+        gaps.append("Some purchases have shipping or other fees left blank.")
+    return gaps
+
+
 # --- entry point --------------------------------------------------------------------------------------------------------
 
 def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
@@ -404,7 +478,7 @@ def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
 
     receipts = fees = reported = vehicle_cost = None
     conflicts: list[Conflict] = []
-    if match.status == "proposed":
+    if match.status in ("exact", "proposed"):
         entries, conflicts, start, end = _entries(db, match.stock, as_of, flags)
         receipts = _receipts(entries, start, end)
         fee_entries = [e for e in entries if e.entry_class == fp.FEE]
@@ -415,24 +489,17 @@ def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
                                                       "neither a payment nor a fee and are not totalled."))
         reported = _reported(db, match.stock, as_of, flags)
         vehicle_cost = _vehicle_cost(db, match.stock, as_of, costs, flags)
-        if start:
+        sale = _date(reported.sale_date) if reported else None
+        if start and (sale is None or start > sale):
             flags.append(Flag("history_starts", f"Frazer payment entries in the app start {start.isoformat()}; "
                                                 "earlier payments exist only in Frazer's cumulative figures."))
 
-    reasons = []
-    if match.status != "confirmed":
-        reasons.append("The Frazer match is not confirmed, so no receipt is a confirmed unit receipt.")
-    if receipts is None or receipts.coverage_start is None:
-        reasons.append("No payment history is available entry by entry.")
-    else:
-        reasons.append(f"Payments before {receipts.coverage_start.isoformat()} are not available entry by entry.")
-    if reported is not None:
-        reasons.append("Frazer's cumulative payments received are reported, not traced, and whether they include the "
-                       "down payment is not confirmed (DEC-37).")
-    reasons.append("Recorded costs are incomplete (see flags).")
+    confirmed = receipts.total if match.status == "exact" and receipts is not None else None
+    reasons = _payback_gaps(match, receipts, conflicts, reported, costs, as_of)
+    payback = confirmed - costs.total if not reasons and confirmed is not None else "unknown"
 
     return UnitCashTrace(
         unit_id=unit.unit_id or f"#{unit.id}", as_of=as_of, recorded_costs=costs, match=match,
-        confirmed_receipts=None, proposed_receipts=receipts, assessed_fees=fees, reported_by_frazer=reported,
-        frazer_vehicle_cost=vehicle_cost, conflicts=conflicts, lifetime_payback="unknown",
+        confirmed_receipts=confirmed, proposed_receipts=receipts, assessed_fees=fees, reported_by_frazer=reported,
+        frazer_vehicle_cost=vehicle_cost, conflicts=conflicts, lifetime_payback=payback,
         payback_reasons=reasons, flags=flags)

@@ -2,8 +2,8 @@
 Unit Cash Trace page (admin only, READ-ONLY).
 
 Shows what app/services/unit_cash_trace.trace_unit returns for one unit, in separate sections, and
-nothing more. There is no form that posts, no confirm button and no write: every route here is a GET.
-Confirming a Frazer link is a later, separate feature (see .planning/RESUME.md, Track 5).
+nothing more. There is no form that posts and no write: every route here is a GET. A Frazer vehicle is
+identified only by an exact full VIN; a five-character ending is shown as a proposed match.
 """
 from datetime import date
 from typing import Optional

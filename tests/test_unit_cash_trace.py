@@ -185,7 +185,7 @@ def test_lifetime_payback_stays_unknown(ctx):
     t = trace_unit(ctx["db"], terrain(ctx).id, AS_OF)
     assert t.lifetime_payback == "unknown"
     text = " ".join(t.payback_reasons)
-    assert "not confirmed" in text and "2026-11-02" in text and "DEC-37" in text
+    assert "No exact full-VIN match" in text and "2026-11-02" in text and "DEC-37" in text
     assert {"history_starts", "no_labour", "no_receipts", "costs_blank"} <= codes(t)
 
 
@@ -275,3 +275,88 @@ def test_as_of_leaves_out_later_purchases_entries_and_uploads(ctx):
 def test_a_unit_that_does_not_exist_is_refused(ctx):
     with pytest.raises(LookupError):
         trace_unit(ctx["db"], 987654, AS_OF)
+
+
+# --- exact full-VIN path ------------------------------------------------------------------------------------------------
+
+VIN2 = "TSTEXACT000077777"            # invented; a second vehicle, stock 20001
+STOCK2 = "20001"
+
+
+def corolla(ctx, sale_date="2026-11-02", vin=VIN2, blank_fees=False):
+    """A unit with a full VIN, a Frazer contract sold on sale_date, and payments from Nov 2 to Nov 16."""
+    u = make_unit(ctx, vin_serial=vin)
+    fees = {} if blank_fees else {"shipping_cost": D("100.00"), "other_fees": D("20.00")}
+    buy(ctx, u, "2026-10-01", "3000.00", PurchaseCategory.auction_car_rto, tag=None, **fees)
+    buy(ctx, u, "2026-10-10", "250.00", tag=None, shipping_cost=D("0.00"), other_fees=D("0.00"))
+    cb = upload(ctx, "FU-E01", "customer_balances", "2026-11-16T11:00:00")
+    snap = contract("6000.00", "1200.00", "0.00", stock=STOCK2, vin=vin)
+    snap["sale_date"] = sale_date
+    row(ctx, cb, "customer_balance", STOCK2, snap)
+    vh = upload(ctx, "FU-E02", "vehicles", "2026-11-16T11:01:00")
+    row(ctx, vh, "vehicle", STOCK2, vehicle(stock=STOCK2, vin=vin, cost="3100.00"))
+    pm = upload(ctx, "FU-E03", "payments", "2026-11-16T11:02:00", date(2026, 11, 2), date(2026, 11, 16))
+    row(ctx, pm, "payment_entry", "5001", pay("5001", "2026-11-02", "1000.00", contract="1000.00", stock=STOCK2), "payment_entry")
+    row(ctx, pm, "payment_entry", "5002", pay("5002", "2026-11-09", "200.00", contract="195.00", fees="5.00", stock=STOCK2), "payment_entry")
+    row(ctx, pm, "payment_entry", "5003", late_fee("5003", "2026-11-10", "25.00", stock=STOCK2), "fee_assessment")
+    return u
+
+
+def test_exact_vin_match_confirms_receipts_and_gives_payback_when_history_is_complete(ctx):
+    t = trace_unit(ctx["db"], corolla(ctx).id, AS_OF)
+    assert t.match.status == "exact" and t.match.stock == STOCK2 and "match_exact" in codes(t)
+    assert t.confirmed_receipts == D("1200.00") == t.proposed_receipts.total
+    assert t.recorded_costs.total == D("3370.00")
+    assert t.payback_reasons == [] and t.lifetime_payback == D("-2170.00")
+    # Fees and Frazer's own figures stay apart from receipts and costs.
+    assert t.assessed_fees.total == D("25.00") and t.frazer_vehicle_cost == D("3100.00")
+    assert t.reported_by_frazer.values["total_payments_received"] == D("1200.00")
+    assert "history_starts" not in codes(t)
+
+
+def test_exact_match_with_history_before_the_first_export_leaves_payback_unknown(ctx):
+    t = trace_unit(ctx["db"], corolla(ctx, sale_date="2026-06-01").id, AS_OF)
+    assert t.match.status == "exact" and t.confirmed_receipts == D("1200.00")
+    assert t.lifetime_payback == "unknown" and "history_starts" in codes(t)
+    assert any("before 2026-11-02" in r for r in t.payback_reasons)
+
+
+def test_exact_match_with_blank_costs_or_a_stale_export_leaves_payback_unknown(ctx):
+    u = corolla(ctx, blank_fees=True)
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.lifetime_payback == "unknown" and any("left blank" in r for r in t.payback_reasons)
+    later = trace_unit(ctx["db"], u.id, date(2026, 11, 20))
+    assert any("2026-11-16 to 2026-11-20" in r for r in later.payback_reasons)
+
+
+def test_conflict_on_an_exact_match_leaves_payback_unknown(ctx):
+    u = corolla(ctx)
+    up = upload(ctx, "FU-E04", "payments", "2026-11-16T12:00:00", date(2026, 11, 9), date(2026, 11, 16))
+    row(ctx, up, "payment_entry", "5002", pay("5002", "2026-11-09", "900.00", contract="900.00", stock=STOCK2), "payment_entry")
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.confirmed_receipts == D("1000.00") and t.lifetime_payback == "unknown"
+
+
+def test_full_vin_on_two_frazer_stocks_is_ambiguous(ctx):
+    u = corolla(ctx)
+    up = upload(ctx, "FU-E05", "vehicles", "2026-11-16T13:00:00")
+    row(ctx, up, "vehicle", "20002", vehicle(stock="20002", vin=VIN2))
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.match.status == "ambiguous" and t.match.candidates == [STOCK2, "20002"]
+    assert t.confirmed_receipts is None and t.proposed_receipts is None and t.reported_by_frazer is None
+
+
+def test_a_unit_vin_not_in_frazer_does_not_fall_back_to_the_suffix(ctx):
+    terrain(ctx)                                             # stock 10022 ends in TAG
+    u = make_unit(ctx, vin_serial="TSTOTHER0000" + TAG)      # same ending, different full VIN
+    buy(ctx, u, "2026-02-01", "500.00", PurchaseCategory.auction_car_rto, tag="99999")
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.match.status == "none" and t.proposed_receipts is None
+
+
+def test_a_suffix_lead_on_a_vehicle_another_unit_holds_by_full_vin_is_ambiguous(ctx):
+    u = terrain(ctx)
+    make_unit(ctx, vin_serial=FAKE_VIN)                      # another unit has the Terrain's full VIN
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.match.status == "ambiguous" and t.proposed_receipts is None
+    assert "another unit already has that full VIN" in t.match.basis
