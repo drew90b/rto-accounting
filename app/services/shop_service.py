@@ -12,7 +12,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.enums import PurchaseCategory
+from app.models.enums import PurchaseCategory, UnitStatus
 from app.models.purchase import Purchase
 from app.models.shop import ShopLocation, ShopOrder, ShopOrderLine, ShopReceipt, ShopShipment, ShopShipmentLine
 from app.models.unit import Unit
@@ -124,6 +124,14 @@ def search_units(db: Session, text: str, limit: int = 25) -> list:
             .order_by(Unit.id.desc()).limit(limit).all())
 
 
+# Vehicles still being worked on. The purchase form's vehicle picker lists these first (REQ-SO-20, DEC-SO-15).
+IN_PROGRESS_STATUSES = (UnitStatus.acquired, UnitStatus.in_inspection, UnitStatus.in_repair, UnitStatus.waiting_parts)
+STATUS_LABELS = {
+    UnitStatus.acquired: "Acquired", UnitStatus.in_inspection: "In inspection", UnitStatus.in_repair: "In repair",
+    UnitStatus.waiting_parts: "Waiting parts", UnitStatus.frontline_ready: "Frontline ready", UnitStatus.sold: "Sold",
+    UnitStatus.leased_rto_active: "Leased / RTO active", UnitStatus.closed: "Closed",
+    UnitStatus.returned_special_review: "Returned / special review",
+}
 def active_locations(db: Session) -> list:
     return db.query(ShopLocation).filter(ShopLocation.active.is_(True)).order_by(ShopLocation.name).all()
 

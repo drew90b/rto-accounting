@@ -18,6 +18,15 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-11-16 — Shop Readiness list (demo only, uncommitted)
+
+- **What:** a new page, Shop Readiness (`/shop/readiness/`), open to any signed-in user like Parts. One shared list of up to five cars in progress. Each car shows its status, one next action (what, owner name, due date, overdue flag), its outstanding parts with the expected arrival when a shipment has one, and the bins holding parts already received. Cars can be reordered and taken off; actions are completed or cancelled with a reason. Nothing is deleted.
+- **Reused:** `units.status` (read only) and the Parts records through `shop_service` (outstanding quantity, shipment expected dates, bins).
+- **Rule kept:** no route here writes a Unit (REQ-SO-01). Completing an action or receiving the last part leaves the status alone. A car appears under "Ready for the sales handoff" only when its status is Frontline ready, which is still set on the Units page (administrators). A Frontline ready car no longer takes one of the five places.
+- **Files:** `app/models/shop_readiness.py`, migration `so03` (two new tables, `shop_priorities` and `shop_actions`; no existing table changed), `app/services/shop_readiness_service.py`, `app/routes/shop_readiness.py`, `app/templates/shop/readiness.html`, `app/scripts/shop_readiness_demo.py`, `tests/test_shop_readiness.py`, a sidebar link, and the employee allow-list in `tests/test_access.py`.
+- **Tests:** 10 new; full suite 640 passed, 5 skipped (with the PostgreSQL concurrency tests).
+- **Provisional, for Drew:** employees may use the page; the owner is a typed name, not a login; the list is shared, not one per person; nobody can set Frontline ready from this page.
+
 ### 2026-11-13 — Parts bought on the purchase screen reach Parts in the same save (feature branch; not merged, not deployed)
 
 Found in the phone demo: a part bought through Record Purchase for a vehicle did not appear in Parts. Spec section 7 (SO-0.2), migration `so02` (three nullable/defaulted columns; no data change).

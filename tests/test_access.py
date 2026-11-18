@@ -41,6 +41,15 @@ EMPLOYEE_ALLOWED = {
     ("GET", "/shop/orders/{order_id}"),
     ("POST", "/shop/orders/{order_id}/purchase"),
     ("GET", "/account/password"),
+    # Shop Readiness (PROVISIONAL, awaiting Drew): the shop's top-five list and next actions are open to any signed-in
+    # user, like Parts, so shop staff without administrator rights can use them. No route here writes a Unit.
+    ("GET", "/shop/readiness/"),
+    ("POST", "/shop/readiness/mark"),
+    ("POST", "/shop/readiness/priorities/{priority_id}/remove"),
+    ("POST", "/shop/readiness/priorities/{priority_id}/move"),
+    ("POST", "/shop/readiness/vehicles/{unit_id}/action"),
+    ("POST", "/shop/readiness/actions/{action_id}/done"),
+    ("POST", "/shop/readiness/actions/{action_id}/cancel"),
     ("POST", "/account/password"),
     ("POST", "/logout"),
     # My actions (spec section 20, REQ-MR-23..25): open to any signed-in user, but every handler narrows to issues ASSIGNED to the

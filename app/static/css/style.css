@@ -576,6 +576,7 @@ table a:hover { text-decoration: underline; }
 .shop-inline input[type=text] { flex: 1 1 180px; min-width: 0; padding: 7px 10px; border: 1px solid #d0d6de; border-radius: 5px; font-size: 14px; }
 .shop-row { display: block; padding: 12px 4px; border-top: 1px solid #e2e6ea; color: inherit; text-decoration: none; font-size: 15px; }
 .shop-row:hover { background: #f8fafc; }
+.sr-action, .sr-parts { border-top: 1px solid #e2e6ea; margin-top: 10px; padding-top: 10px; font-size: 15px; }
 @media (min-width: 700px) {
     .shop-big { display: inline-block; width: auto; }
 }

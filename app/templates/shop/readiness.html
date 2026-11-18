@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% import "shop/_macros.html" as m %}
+{% block title %}Shop Readiness{% endblock %}
+
+{% macro parts(c) %}
+  <div class="sr-parts">
+    <strong>Parts</strong>
+    {% for p in c.parts %}
+      <div class="shop-warn">{{ p.outstanding }} outstanding: {{ p.description }}
+        {% if p.in_hand %}<span class="form-hint">in hand, not yet counted into a bin</span>
+        {% elif p.expected %}<span class="form-hint">expected {{ p.expected.strftime('%b %-d') }}{% if p.expected < today %} (late){% endif %}</span>
+        {% else %}<span class="form-hint">no arrival date recorded</span>{% endif %}</div>
+    {% else %}<div class="form-hint">No parts outstanding.</div>{% endfor %}
+    {% if c.stored %}<div class="shop-stored">Received: {% for name, n in c.stored %}{{ n }} in <strong>{{ name }}</strong>{{ ', ' if not loop.last }}{% endfor %}</div>{% endif %}
+    <a href="/shop/vehicles/{{ c.unit.id }}">Open parts for this car</a>
+  </div>
+{% endmacro %}
+
+{% block content %}
+<div class="shop-page">
+<div class="page-header"><h1 class="page-title">Shop Readiness</h1></div>
+
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
+
+<div class="card" id="top-five">
+  <h2 class="card-title">Top {{ limit }} cars ({{ top|length }} of {{ limit }})</h2>
+  <p class="form-hint">Finishing an action or receiving a part does not make a car Frontline ready. A car moves to the handoff list below only when its status is set to Frontline ready.</p>
+</div>
+
+{% for c in top %}
+<div class="card shop-line {{ 'shop-line-open' if c.parts or not c.action or c.overdue }}" id="car-{{ c.unit.id }}">
+  <div class="shop-inline">
+    <div><span class="badge badge-blue">#{{ loop.index }}</span> <strong>{{ m.unit_title(c.unit) }}</strong> {{ m.unit_desc(c.unit) }}
+      <span class="badge badge-gray">{{ c.status_label }}</span></div>
+  </div>
+
+  <div class="sr-action">
+    <strong>Next action</strong>
+    {% if c.action %}
+      <p style="margin:4px 0;">{{ c.action.description }}<br>
+        <span class="form-hint">Owner: <strong>{{ c.action.owner_name }}</strong> · Due {{ c.action.due_date.strftime('%a %b %-d') }}</span>
+        {% if c.overdue %}<span class="badge badge-red">Overdue</span>{% endif %}</p>
+      <form method="post" action="/shop/readiness/actions/{{ c.action.id }}/done"><button type="submit" class="btn btn-primary shop-big">Mark action done</button></form>
+      <details class="shop-more"><summary>Cancel this action</summary>
+        <form method="post" action="/shop/readiness/actions/{{ c.action.id }}/cancel" class="shop-form">
+          <input type="text" name="reason" placeholder="Why it is cancelled" required>
+          <button type="submit" class="btn btn-secondary">Cancel action</button>
+        </form></details>
+    {% else %}
+      {% if c.last_done %}<p class="form-hint" style="margin:4px 0;">Last done: {{ c.last_done.description }} ({{ m.when(c.last_done.completed_at) }}). The car's status is still {{ c.status_label }}.</p>{% endif %}
+      <p class="shop-warn">No next action. Set one:</p>
+      <form method="post" action="/shop/readiness/vehicles/{{ c.unit.id }}/action" class="shop-form">
+        <input type="text" name="description" placeholder="What happens next" maxlength="200" required>
+        <input type="text" name="owner_name" placeholder="Owner" list="sr-owners" maxlength="60" required>
+        <label class="form-hint">Due <input type="date" name="due_date" required></label>
+        <button type="submit" class="btn btn-primary shop-big">Save next action</button>
+      </form>
+    {% endif %}
+  </div>
+
+  {{ parts(c) }}
+
+  <details class="shop-more"><summary>Move or take off the list</summary>
+    <div class="shop-inline">
+      {% if not loop.first %}<form method="post" action="/shop/readiness/priorities/{{ c.priority.id }}/move"><input type="hidden" name="direction" value="up"><button type="submit" class="btn btn-secondary">Move up</button></form>{% endif %}
+      {% if not loop.last %}<form method="post" action="/shop/readiness/priorities/{{ c.priority.id }}/move"><input type="hidden" name="direction" value="down"><button type="submit" class="btn btn-secondary">Move down</button></form>{% endif %}
+      <form method="post" action="/shop/readiness/priorities/{{ c.priority.id }}/remove"><button type="submit" class="btn btn-secondary">Take off the list</button></form>
+    </div>
+  </details>
+</div>
+{% else %}
+<div class="card"><p class="form-hint">No cars are marked yet.</p></div>
+{% endfor %}
+
+<datalist id="sr-owners">{% for o in owners %}<option value="{{ o }}">{% endfor %}</datalist>
+
+<div class="card" id="add-car">
+  <h2 class="card-title">Add a car</h2>
+  {% if full %}<p class="form-hint">The list is full. Take a car off before adding another.</p>
+  {% elif not choices %}<p class="form-hint">Every car in progress is already on the list.</p>
+  {% else %}
+  <form method="post" action="/shop/readiness/mark" class="shop-form">
+    <select name="unit_id" required>
+      <option value="">Choose a car in progress…</option>
+      {% for u in choices %}<option value="{{ u.id }}">{{ m.unit_title(u) }} · {{ m.unit_desc(u) }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-primary shop-big">Add to the top {{ limit }}</button>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card" id="handoff">
+  <h2 class="card-title">Ready for the sales handoff ({{ handoff|length }})</h2>
+  <p class="form-hint">Cars whose status is Frontline ready.</p>
+  {% for c in handoff %}
+  <div class="shop-row" id="ready-{{ c.unit.id }}">
+    <span class="badge badge-green">Frontline ready</span> <strong>{{ m.unit_title(c.unit) }}</strong> {{ m.unit_desc(c.unit) }}
+    {% if c.action %}<div class="shop-warn">Open action: {{ c.action.description }} ({{ c.action.owner_name }}, due {{ c.action.due_date.strftime('%b %-d') }})
+      <form method="post" action="/shop/readiness/actions/{{ c.action.id }}/done" style="display:inline;"><button type="submit" class="btn btn-sm btn-secondary">Mark done</button></form></div>{% endif %}
+    {% for p in c.parts %}<div class="shop-warn">Part still outstanding: {{ p.outstanding }} × {{ p.description }}</div>{% endfor %}
+    {% if c.priority %}<form method="post" action="/shop/readiness/priorities/{{ c.priority.id }}/remove" style="margin-top:6px;"><button type="submit" class="btn btn-sm btn-secondary">Take off the top {{ limit }}</button></form>{% endif %}
+  </div>
+  {% else %}<p class="form-hint">No car is Frontline ready.</p>{% endfor %}
+</div>
+</div>
+{% endblock %}

@@ -20,6 +20,7 @@ from app.models.opening_snapshot import (
 from app.models.vehicle_recon import VrSnapshot, VrSourceRecord, VrQuestion, VrDecision, VrEvent
 from app.models.frazer_helper import FrazerHelperToken, FrazerHelperRun, FrazerHelperLayout
 from app.models.shop import ShopLocation, ShopOrder, ShopOrderLine, ShopShipment, ShopShipmentLine, ShopReceipt
+from app.models.shop_readiness import ShopPriority, ShopAction
 
 __all__ = [
     "Customer", "Vendor", "Unit", "RepairJob", "Sale",

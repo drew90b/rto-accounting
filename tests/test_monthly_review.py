@@ -1022,7 +1022,7 @@ def test_wide_tables_stack_into_labelled_rows_and_scroll_regions_are_marked(clie
     css = open("app/static/css/style.css").read()
     assert ".table-container.mr-scroll" in css and "overflow-x: auto" in css and "table.mr-stack td::before" in css
     assert "@media (max-width: 700px)" in css
-    assert "style.css?v=6" in client.get(f"{BASE}/?month=2026-11").text                  # phones must not keep the old cached stylesheet
+    assert "style.css?v=7" in client.get(f"{BASE}/?month=2026-11").text                  # phones must not keep the old cached stylesheet
 
 
 def test_my_actions_pages_use_the_phone_safe_wrapper(client, employee_client, db):
