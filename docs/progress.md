@@ -18,14 +18,14 @@ Update this file as work is completed.
 
 ## Completed Work
 
-### 2026-11-16 — Shop Readiness list (demo only, uncommitted)
+### 2026-11-16 — Shop Readiness list (approved 2026-11-18; feature branch, not merged, not deployed)
 
 - **What:** a new page, Shop Readiness (`/shop/readiness/`), open to any signed-in user like Parts. One shared list of up to five cars in progress. Each car shows its status, one next action (what, owner name, due date, overdue flag), its outstanding parts with the expected arrival when a shipment has one, and the bins holding parts already received. Cars can be reordered and taken off; actions are completed or cancelled with a reason. Nothing is deleted.
 - **Reused:** `units.status` (read only) and the Parts records through `shop_service` (outstanding quantity, shipment expected dates, bins).
 - **Rule kept:** no route here writes a Unit (REQ-SO-01). Completing an action or receiving the last part leaves the status alone. A car appears under "Ready for the sales handoff" only when its status is Frontline ready, which is still set on the Units page (administrators). A Frontline ready car no longer takes one of the five places.
 - **Files:** `app/models/shop_readiness.py`, migration `so03` (two new tables, `shop_priorities` and `shop_actions`; no existing table changed), `app/services/shop_readiness_service.py`, `app/routes/shop_readiness.py`, `app/templates/shop/readiness.html`, `app/scripts/shop_readiness_demo.py`, `tests/test_shop_readiness.py`, a sidebar link, and the employee allow-list in `tests/test_access.py`.
 - **Tests:** 10 new; full suite 640 passed, 5 skipped (with the PostgreSQL concurrency tests).
-- **Provisional, for Drew:** employees may use the page; the owner is a typed name, not a login; the list is shared, not one per person; nobody can set Frontline ready from this page.
+- **Approved by Drew, 2026-11-18:** employees may use the page; the owner is a typed name, not a login; the list is shared, not one per person; nobody can set Frontline ready from this page (that stays on the Units page, administrators only).
 
 ### 2026-11-13 — Parts bought on the purchase screen reach Parts in the same save (feature branch; not merged, not deployed)
 
@@ -45,13 +45,13 @@ Found in the phone demo: a part bought through Record Purchase for a vehicle did
 
 Spec `docs/specs/shop-operations-spec.md` (SO-0.1). A **Parts** page per existing vehicle (`/shop/vehicles/{unit id}`, linked from the unit and vehicle-reconciliation pages and the menu for both roles): order lines (vendor, part, quantity, order reference; one order can hold lines for several vehicles), shipments with tracking and expected date (an order can ship in pieces), phone receiving of usable units into a named shelf or bin, and a per-vehicle view of ordered / usable received / outstanding / where stored.
 
-- **Boundary:** writes only `shop_*` tables (migration `so01`, additive, on top of `vr01`) and a Vendor when a new name is typed. Never creates or changes a purchase, transaction or unit; `units.status` is untouched. An order may point at one existing Purchase; the link changes nothing on it.
+- **Boundary:** writes only `shop_*` tables (migration `so01`, additive; written on `vr01`, re-pointed to `fh02` on 2026-11-27) and a Vendor when a new name is typed. Never creates or changes a purchase, transaction or unit; `units.status` is untouched. An order may point at one existing Purchase; the link changes nothing on it.
 - **Counting:** outstanding = ordered − usable received (not voided) − cancelled. A repeated receive submission counts once (one-time form token, unique constraint, row lock on the line). Receiving more than outstanding is refused.
 - **Permissions (provisional):** any signed-in user orders, records shipments and receives; an employee sees vehicle identity only (unit number, year/make/model, VIN). Voiding a receipt or shipment, cancelling a remainder, changing a purchase link and managing shelves/bins are administrator-only. Nothing is edited or deleted; voids keep who, when and why.
 - **Decisions open:** DEC-SO-01..09 in the spec (who may order/receive/void, employees seeing units, unusable arrivals, over-receipt, unit status, Frazer-only cars, real bin names, purchase-link rule, labels).
 - **Tests:** `tests/test_shop_parts.py` (19), `tests/test_shop_parts_pg.py` (2, opt-in via `SHOP_PG_URL`: simultaneous receipts). The acceptance flow was also run in headless Chromium at 390 px against a private throwaway PostgreSQL cluster (23 checks, no horizontal overflow). `rto_accounting_dev` and the Frazer release were not touched.
 - **Demo seed:** `python -m app.scripts.shop_parts_demo CREDENTIALS_FILE` (refuses any database not named demo/test).
-- **Merge note:** the Frazer helper release branch also adds a migration on `vr01`; whichever merges second must re-point its `down_revision`.
+- **Merge note (resolved 2026-11-27):** the Frazer helper release added `fh01`/`fh02` on `vr01` and merged first; `so01` now follows `fh02`, giving one head (`so03`).
 
 ### 2026-11-08 — Monthly Review workspace (built on an unmerged feature branch; not deployed)
 

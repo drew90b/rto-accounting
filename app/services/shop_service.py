@@ -124,7 +124,8 @@ def search_units(db: Session, text: str, limit: int = 25) -> list:
             .order_by(Unit.id.desc()).limit(limit).all())
 
 
-# Vehicles still being worked on. The purchase form's vehicle picker lists these first (REQ-SO-20, DEC-SO-15).
+# Vehicles still being worked on (acquired, in inspection, in repair, waiting parts). Only these can be put on the
+# Shop Readiness list.
 IN_PROGRESS_STATUSES = (UnitStatus.acquired, UnitStatus.in_inspection, UnitStatus.in_repair, UnitStatus.waiting_parts)
 STATUS_LABELS = {
     UnitStatus.acquired: "Acquired", UnitStatus.in_inspection: "In inspection", UnitStatus.in_repair: "In repair",

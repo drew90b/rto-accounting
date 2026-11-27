@@ -1,7 +1,7 @@
 """Add the shop operations tables (shop_*): parts orders, shipments, receiving.
 
 Revision ID: so01
-Revises: vr01
+Revises: fh02
 Create Date: 2026-11-13
 
 Rationale:
@@ -9,10 +9,10 @@ Rationale:
     table is touched and no rows are inserted (storage places are entered by
     an administrator, DEC-SO-07).
 
-Numbering note (read before merging):
-    The Frazer helper release branch carries its own migration on top of vr01.
-    Whichever merges later must re-point its down_revision to the then-current
-    single head, and `alembic heads` must show one head.
+Numbering note:
+    Written on top of vr01. Re-pointed to fh02 (2026-11-27) when the shop work was
+    prepared against main, which had gained fh01 and fh02 after vr01 with the
+    Frazer helper release (v0.2.0). `alembic heads` must show one head.
 
     Downgrade drops these tables and so destroys every order, shipment and
     receipt recorded since. To undo a bad rollout, restore from backup.
@@ -22,7 +22,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "so01"
-down_revision = "vr01"
+down_revision = "fh02"
 branch_labels = None
 depends_on = None
 

@@ -41,7 +41,7 @@ EMPLOYEE_ALLOWED = {
     ("GET", "/shop/orders/{order_id}"),
     ("POST", "/shop/orders/{order_id}/purchase"),
     ("GET", "/account/password"),
-    # Shop Readiness (PROVISIONAL, awaiting Drew): the shop's top-five list and next actions are open to any signed-in
+    # Shop Readiness (approved by Drew 2026-11-18): the shop's top-five list and next actions are open to any signed-in
     # user, like Parts, so shop staff without administrator rights can use them. No route here writes a Unit.
     ("GET", "/shop/readiness/"),
     ("POST", "/shop/readiness/mark"),
