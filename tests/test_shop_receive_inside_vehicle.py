@@ -35,7 +35,9 @@ def test_the_receive_page_offers_the_option_with_the_vehicle_named(employee_clie
     order(employee_client, unit)
     line = db.query(ShopOrderLine).one()
     page = employee_client.get(f"/shop/lines/{line.id}/receive").text
-    assert f'<option value="vehicle" >Inside the intended vehicle — {unit.unit_id}, 2016 TESTMAKE MODEL1</option>' in page
+    # The option text stays short so a phone's closed select does not clip it; the vehicle is named right under it.
+    assert '<option value="vehicle" >Inside the intended vehicle</option>' in page
+    assert f'id="intended-vehicle">Intended vehicle: <strong>{unit.unit_id}</strong> — 2016 TESTMAKE MODEL1' in page
     assert "No shelves or bins are set up yet" in page                        # still told, but the form is no longer blocked
     assert 'id="receive-form"' in page
 

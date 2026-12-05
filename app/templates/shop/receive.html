@@ -28,12 +28,13 @@
       <select id="location_id" name="location_id">
         <option value="">Choose where you put them</option>
         {% if line.unit %}<optgroup label="In the vehicle">
-          <option value="vehicle" {% if form.location_id == 'vehicle' %}selected{% endif %}>Inside the intended vehicle — {{ m.unit_title(line.unit) }}, {{ m.unit_desc(line.unit) }}</option>
+          <option value="vehicle" {% if form.location_id == 'vehicle' %}selected{% endif %}>Inside the intended vehicle</option>
         </optgroup>{% endif %}
         {% if locations %}<optgroup label="Shelves and bins">
           {% for l in locations %}<option value="{{ l.id }}" {% if form.location_id == l.id|string %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
         </optgroup>{% endif %}
       </select>
+      {% if line.unit %}<span class="form-hint" id="intended-vehicle">Intended vehicle: <strong>{{ m.unit_title(line.unit) }}</strong> — {{ m.unit_desc(line.unit) }}. "Inside the intended vehicle" means this one.</span>{% endif %}
       {% if not locations %}<span class="form-hint">No shelves or bins are set up yet. An administrator adds them under Parts → Shelves and bins.</span>{% endif %}</div>
     {% if v.shipments|length > 1 %}
     <div class="form-group"><label for="shipment_id">Which shipment? (optional)</label>
