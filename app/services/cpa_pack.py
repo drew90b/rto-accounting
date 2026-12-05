@@ -190,15 +190,36 @@ def build(db: Session, month: date, today: date, user: User) -> bytes:
     ws = sheet("6_Snapshots_And_Evidence", ["Snapshot", "File", "Export date", "Rows", "Balance as reported", "Month end?"],
                note="Frazer snapshots. Customer-balance rows are open balance accounts as reported by Frazer: not performing contracts "
                     "and not confirmed rentals.")
+    # Only snapshots whose export date (declared, or supplied with who/when/basis) falls in this month are this month's
+    # evidence. One with no date, or a date stated as Unknown, belongs to no month: listed apart and never counted (C-09C).
     sup = svc.supplied_dates(db)
+    unassigned = []
+    shown = 0
     for etype, label in ((svc.fp.CUSTOMERS, "Customer balances"), (svc.fp.VEHICLES, "Vehicles")):
         for u in svc._snapshots(db, etype):
             d_, src = svc.effective_date(u, sup)
-            if not (d_ is None or (period.month <= d_ <= period.end)):
+            if d_ is None:
+                unassigned.append((label, u))
+                continue
+            if not period.month <= d_ <= period.end:
                 continue
             s = u.summary_json or {}
             ws.append([f"{label} {u.upload_id}", u.original_filename, svc.date_text(u, sup), u.row_count,
                        s.get("balance_sum_as_reported") if label == "Customer balances" else "", "Yes" if d_ == period.end else "No"])
+            shown += 1
+    if not shown:
+        ws.append([f"No snapshot dated in {period.label}."])
+    if unassigned:
+        ws.append([])
+        ws.append([f"Uploads with no supported export date: not assigned to any month and not counted for {period.label}. "
+                   "Each is kept as uploaded until someone records its export date and the basis for it."])
+        ws.cell(ws.max_row, 1).font = bold
+        ws.append(["Snapshot", "File", "Export date", "Rows", "Uploaded", "Assigned to"])
+        for c in ws[ws.max_row]:
+            c.font = bold
+        for label, u in unassigned:
+            ws.append([f"{label} {u.upload_id}", u.original_filename, svc.date_text(u, sup), u.row_count, _local(u.uploaded_at),
+                       "No month"])
     ws.append([])
     ws.append(["Record", f"Status (as of {generated})", "Coverage and where kept", "Still needed", "Disclosures to CPA, with their status now"])
     for c in ws[ws.max_row]:
