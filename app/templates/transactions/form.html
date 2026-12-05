@@ -7,6 +7,13 @@
   <a href="/transactions/" class="btn btn-secondary">← Back</a>
 </div>
 
+{% if error %}<div class="alert alert-error" id="txn-error">{{ error }}</div>{% endif %}
+{% if owning_purchase %}
+<div class="alert" id="owned-by-purchase">This transaction was created by purchase
+  <a href="/purchases/{{ owning_purchase.id }}/edit">{{ owning_purchase.purchase_id or owning_purchase.id }}</a>
+  ({{ owning_purchase.review_status.value | title }}). Its date, type, line, amount, description, category, unit, vendor and
+  payment source follow the purchase and change only there. The other fields can be coded here.</div>
+{% endif %}
 <div class="card">
   <form method="post" action="{% if txn %}/transactions/{{ txn.id }}/edit{% else %}/transactions/new{% endif %}">
     <div class="form-grid">
