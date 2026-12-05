@@ -8,6 +8,10 @@ snapshot. It reads intake tables and writes only vr_* tables. It never edits an 
 
 An upload with any error-severity exception is NOT used (one unreadable row could hide a stock number): it is reported as
 "not used" with the reason, and reconciliation shows that. Rejected uploads and payment exports are not relevant here.
+
+Each upload is used or refused on its own. An upload reconciliation cannot load (for example one stock listed twice, which intake
+only warns about when the rows are identical) is refused whole, with its reason shown, and never takes any other upload down
+with it: the other uploads are still used (audit 2026-12-05, Carbon F3 / Opus F-01).
 """
 import logging
 from datetime import date
@@ -31,6 +35,29 @@ def _source_date(up: FrazerUpload):
     return day, f"Export date not declared; upload date used. Actual cutoff: {up.actual_cutoff or 'Unknown'}"
 
 
+def _rows(db: Session, up: FrazerUpload, stype: str, d) -> list:
+    fields = [r.fields_json for r in db.query(FrazerSourceRow).filter(FrazerSourceRow.upload_id == up.id).order_by(FrazerSourceRow.row_number)]
+    return vr.vehicle_rows(fields, d) if stype == SOURCE_FRAZER_VEHICLES else vr.contract_rows(fields, d)
+
+
+def load_problem(db: Session, up: FrazerUpload) -> Optional[str]:
+    """Why reconciliation cannot load this upload, or None. Reads only; the same check store_rows enforces."""
+    stype = _TYPES.get(up.export_type)
+    if stype is None:
+        return None
+    seen, twice = set(), []
+    for row in _rows(db, up, stype, _source_date(up)[0]):
+        key = row["source_key"]
+        if key in seen and key not in twice:
+            twice.append(key)
+        seen.add(key)
+    if twice:
+        listed = ", ".join(repr(k) for k in twice[:3]) + (" and others" if len(twice) > 3 else "")
+        return (f"Source key {listed} appears twice in this upload; reconciliation does not choose between rows, so this upload "
+                "is not used. The other uploads are unaffected.")
+    return None
+
+
 def ingest_upload(db: Session, up: FrazerUpload) -> dict:
     """-> {"state": ingested | already | not_used | not_relevant, "reason": str}"""
     stype = _TYPES.get(up.export_type)
@@ -41,13 +68,23 @@ def ingest_upload(db: Session, up: FrazerUpload) -> dict:
     if errors:
         return {"state": "not_used", "reason": f"{errors} unreadable row(s) in the upload; reconciliation does not use a file it cannot read completely."}
     d, cutoff = _source_date(up)
-    snap, created = vr.snapshot_for_bytes_or_hash(db, stype, up.sha256, f"{up.upload_id} {up.original_filename}", up.original_filename,
-                                                  d, up.uploaded_by_user_id, cutoff)
-    if not created:
+    if db.query(VrSnapshot).filter(VrSnapshot.source_type == stype, VrSnapshot.file_sha256 == up.sha256).first() is not None:
         return {"state": "already", "reason": ""}
-    fields = [r.fields_json for r in db.query(FrazerSourceRow).filter(FrazerSourceRow.upload_id == up.id).order_by(FrazerSourceRow.row_number)]
-    rows = vr.vehicle_rows(fields, d) if stype == SOURCE_FRAZER_VEHICLES else vr.contract_rows(fields, d)
-    counts = vr.store_rows(db, snap, rows)
+    problem = load_problem(db, up)
+    if problem:
+        return {"state": "not_used", "reason": problem}
+    nested = db.begin_nested()          # one upload's failure must not undo another's
+    try:
+        snap, created = vr.snapshot_for_bytes_or_hash(db, stype, up.sha256, f"{up.upload_id} {up.original_filename}",
+                                                      up.original_filename, d, up.uploaded_by_user_id, cutoff)
+        if not created:
+            nested.commit()
+            return {"state": "already", "reason": ""}
+        counts = vr.store_rows(db, snap, _rows(db, up, stype, d))
+        nested.commit()
+    except vr.SourceLoadError as e:
+        nested.rollback()
+        return {"state": "not_used", "reason": str(e)}
     return {"state": "ingested", "reason": "", **counts}
 
 
@@ -63,7 +100,7 @@ def sync_from_intake(db: Session) -> list:
 
 def pending(db: Session) -> list:
     """Relevant, readable uploads that reconciliation has not used yet."""
-    return [r["upload"] for r in intake_status(db) if not r["used"] and not r["errors"]]
+    return [r["upload"] for r in intake_status(db) if not r["used"] and not r["errors"] and not r["problem"]]
 
 
 def auto_sync(db: Session) -> Optional[dict]:
@@ -94,5 +131,7 @@ def intake_status(db: Session) -> list:
         if _TYPES.get(up.export_type) is None or up.status != "parsed":
             continue
         errors = db.query(FrazerUploadException).filter(FrazerUploadException.upload_id == up.id, FrazerUploadException.severity == "error").count()
-        rows.append({"upload": up, "used": up.sha256 in used, "errors": errors})
+        used_here = up.sha256 in used
+        rows.append({"upload": up, "used": used_here, "errors": errors,
+                     "problem": None if used_here or errors else load_problem(db, up)})
     return rows

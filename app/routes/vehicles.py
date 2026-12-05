@@ -67,10 +67,11 @@ def vehicle_list(request: Request, db: Session = Depends(get_db), search: str = 
 @router.post("/refresh")
 def refresh(request: Request, db: Session = Depends(get_db)):
     """Re-reads the app's units and purchases (read only) and regenerates questions. Repeating it changes nothing."""
-    bridge.sync_from_intake(db)       # any parsed Frazer upload not yet used (idempotent)
+    results = bridge.sync_from_intake(db)       # any parsed Frazer upload not yet used (idempotent; each upload on its own)
     svc.refresh(db)
     db.commit()
-    return RedirectResponse("/vehicles/?refreshed=1", status_code=303)
+    refused = sum(1 for _, r in results if r["state"] == "not_used")
+    return RedirectResponse("/vehicles/?refreshed=1" + (f"&refused={refused}" if refused else ""), status_code=303)
 
 
 @router.get("/queue", response_class=HTMLResponse)

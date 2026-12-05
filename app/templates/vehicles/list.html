@@ -29,9 +29,11 @@
 </div>
 
 {% if intake is defined %}
-<details class="card"><summary class="card-title">Frazer uploads used here ({{ intake|selectattr('used')|list|length }} of {{ intake|length }})</summary>
+{% set refused = intake|selectattr('problem')|list %}
+{% if refused %}<div class="alert alert-error">{{ refused|length }} Frazer upload(s) could not be used by reconciliation; the reason is shown under "Frazer uploads used here". Every other upload is used as normal.</div>{% endif %}
+<details class="card"{% if refused %} open{% endif %}><summary class="card-title">Frazer uploads used here ({{ intake|selectattr('used')|list|length }} of {{ intake|length }})</summary>
   {% for i in intake %}<div class="vr-src">{{ i.upload.upload_id }} · {{ 'Vehicle list' if i.upload.export_type == 'vehicles' else 'Customer-balance list' }} · {{ i.upload.original_filename }} ·
-    {% if i.used %}<span class="badge badge-green">Used</span>{% elif i.errors %}<span class="badge badge-orange">Not used: {{ i.errors }} unreadable row(s)</span>{% else %}<span class="badge badge-blue">Waiting: press Refresh</span>{% endif %}</div>
+    {% if i.used %}<span class="badge badge-green">Used</span>{% elif i.errors %}<span class="badge badge-orange">Not used: {{ i.errors }} unreadable row(s)</span>{% elif i.problem %}<span class="badge badge-orange">Not used</span> {{ i.problem }}{% else %}<span class="badge badge-blue">Waiting: press Refresh</span>{% endif %}</div>
   {% else %}<p class="form-hint">No vehicle or customer-balance upload yet. Upload one under <a href="/finance/frazer/">Finance &gt; Frazer Intake</a>; it appears here automatically.</p>{% endfor %}
 </details>
 {% endif %}
