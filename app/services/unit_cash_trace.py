@@ -533,9 +533,12 @@ def _reached_on(entries: list, costs_total: Decimal) -> Optional[date]:
 def _break_even(match, receipts, conflicts, reported, costs, as_of) -> BreakEven:
     """
     When cash received should cover the recorded costs, estimated from the contract's own payment amount and schedule.
-    Needs: an exact full-VIN match (so the receipts are the unit's), entry-by-entry receipts, no conflicting entries and an
-    acquisition purchase. It does NOT need complete history (it is an estimate and says what it assumed). Unknown, with the
-    reasons, when anything it depends on is missing; never a guess.
+    Called ONLY when lifetime payback has no gaps (see trace_unit): exact full-VIN match, entry-by-entry payments from the
+    sale date to the as-of date, no conflicting entries, an acquisition purchase and no blank cost fields. While any of that
+    is missing there is no estimate at all (the page omits the card), so uncertainty about history and costs is never
+    papered over. What remains uncertain even then (the contract amount and schedule, on-time payments, labour) is listed
+    with the estimate. Unknown, with reasons, when the contract's payment amount or schedule is missing; never a guess.
+    The first checks below repeat the payback conditions so the function is safe if it is ever called on its own.
     """
     reasons = []
     if match.status != "exact":
@@ -555,17 +558,6 @@ def _break_even(match, receipts, conflicts, reported, costs, as_of) -> BreakEven
     remaining = max(ZERO, total - received)
     assumptions = ["Cost to recover is the recorded purchase costs only, before labour (which is never recorded).",
                    "Receipts are the traced Frazer payment entries for this vehicle, each counted once."]
-    blanks = sum(1 for l in costs.lines if l.shipping_cost is None or l.other_fees is None)
-    if blanks:
-        assumptions.append(f"{blanks} purchase{'s have' if blanks != 1 else ' has'} blank shipping or fees, counted as unknown "
-                           "(left out), so the true cost could be higher.")
-    sale = _date(reported.sale_date) if reported else None
-    if receipts.coverage_start and (sale is None or receipts.coverage_start > sale):
-        assumptions.append(f"Payments before {receipts.coverage_start.isoformat()} are not traced entry by entry. If any were "
-                           "made, break-even is sooner than shown.")
-    if basis < as_of:
-        assumptions.append(f"No payment export covers {basis.isoformat()} to {as_of.isoformat()}, so the count starts at "
-                           f"{basis.isoformat()}. Payments made since then would bring it closer.")
     base = BreakEven("estimated", [], assumptions, recorded_costs=total, confirmed_receipts=received, remaining=remaining,
                      basis_date=basis)
 
@@ -646,4 +638,5 @@ def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
         confirmed_receipts=confirmed, proposed_receipts=receipts, assessed_fees=fees, reported_by_frazer=reported,
         frazer_vehicle_cost=vehicle_cost, conflicts=conflicts, lifetime_payback=payback,
         payback_reasons=reasons, flags=flags,
-        break_even=_break_even(match, receipts, conflicts, reported, costs, as_of))
+        # Omitted (None) while any history or cost gap remains: the same gaps that keep lifetime payback "unknown".
+        break_even=None if reasons else _break_even(match, receipts, conflicts, reported, costs, as_of))

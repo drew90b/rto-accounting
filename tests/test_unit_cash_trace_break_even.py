@@ -38,24 +38,42 @@ def test_weekly_schedule_is_counted_in_weeks_not_months(ctx):
     assert be.months_from_basis == D("3.2")
 
 
-def test_months_remaining_count_from_the_as_of_date_not_from_the_last_export(ctx):
-    be = estimate(ctx, as_of=date(2026, 12, 16), payment_amount="160.00", pay_schedule="Weekly")
-    assert be.estimated_date == BASIS + timedelta(days=98)
-    assert be.months_remaining == D("2.2")                      # 68 days from Dec 16 to Feb 22
-    assert any("No payment export covers 2026-11-16 to 2026-12-16" in a for a in be.assumptions)
+def test_months_remaining_run_from_the_as_of_date(ctx):
+    be = estimate(ctx, payment_amount="350.00", pay_schedule="Monthly")
+    assert be.basis_date == AS_OF and be.months_remaining == be.months_from_basis == D("7.0")
 
 
-def test_a_date_already_passed_never_gives_negative_months(ctx):
-    be = estimate(ctx, as_of=date(2027, 9, 1), payment_amount="350.00", pay_schedule="Monthly")
-    assert be.status == "estimated" and be.months_remaining == D("0.0")
-
-
-def test_it_states_what_it_assumes(ctx):
-    u = corolla(ctx, blank_fees=True, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly", days_past_due="12"))
-    be = trace_unit(ctx["db"], u.id, AS_OF).break_even
+def test_it_states_what_it_still_assumes(ctx):
+    be = estimate(ctx, payment_amount="350.00", pay_schedule="Monthly", days_past_due="12")
     joined = " | ".join(be.assumptions)
-    assert "before labour" in joined and "blank shipping or fees" in joined and "12 days past due" in joined
+    assert "before labour" in joined and "12 days past due" in joined
     assert "on time at the contract amount (monthly)" in joined
+
+
+# --- no estimate while history or costs are incomplete (the same gaps that keep lifetime payback unknown) ---------------
+
+def test_a_stale_export_means_no_estimate_at_all(ctx):
+    u = corolla(ctx, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
+    t = trace_unit(ctx["db"], u.id, date(2026, 12, 16))
+    assert t.break_even is None and t.lifetime_payback == "unknown" and any("2026-11-16 to 2026-12-16" in r for r in t.payback_reasons)
+
+
+def test_blank_costs_mean_no_estimate(ctx):
+    u = corolla(ctx, blank_fees=True, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.break_even is None and any("left blank" in r for r in t.payback_reasons)
+
+
+def test_payments_before_the_first_export_mean_no_estimate(ctx):
+    u = corolla(ctx, sale_date="2026-06-01", contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.break_even is None and any("before 2026-11-02" in r for r in t.payback_reasons)
+
+
+def test_a_complete_history_is_what_allows_an_estimate(ctx):
+    u = corolla(ctx, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
+    t = trace_unit(ctx["db"], u.id, AS_OF)
+    assert t.payback_reasons == [] and t.break_even is not None and t.break_even.status == "estimated"
 
 
 # --- other outcomes ------------------------------------------------------------------------------------------------
@@ -92,22 +110,16 @@ def test_a_zero_payment_amount_is_unknown(ctx):
     assert estimate(ctx, payment_amount="0.00", pay_schedule="Monthly").status == "unknown"
 
 
-def test_a_conflicting_entry_or_a_proposed_match_is_unknown(ctx):
+def test_a_conflicting_entry_or_no_acquisition_purchase_means_no_estimate(ctx):
+    from app.models.purchase import Purchase
     u = corolla(ctx, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
     up = upload(ctx, "FU-E04", "payments", "2026-11-16T12:00:00", date(2026, 11, 9), date(2026, 11, 16))
     row(ctx, up, "payment_entry", "5002", pay("5002", "2026-11-09", "900.00", contract="900.00", stock=STOCK2), "payment_entry")
-    be = trace_unit(ctx["db"], u.id, AS_OF).break_even
-    assert be.status == "unknown" and any("conflict" in r for r in be.reasons)
-
-
-def test_no_acquisition_purchase_is_unknown(ctx):
-    from app.models.purchase import Purchase
-    u = corolla(ctx, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
+    assert trace_unit(ctx["db"], u.id, AS_OF).break_even is None
     for p in ctx["db"].query(Purchase).filter(Purchase.unit_id == u.id, Purchase.amount == D("3000.00")):
         p.unit_id = None
     ctx["db"].flush()
-    be = trace_unit(ctx["db"], u.id, AS_OF).break_even
-    assert be.status == "unknown" and any("acquisition purchase" in r for r in be.reasons)
+    assert trace_unit(ctx["db"], u.id, AS_OF).break_even is None
 
 
 def test_estimating_writes_nothing(ctx):
@@ -147,3 +159,10 @@ def test_wide_tables_stack_into_labelled_rows_on_a_phone(admin_client, ctx):
     html = admin_client.get(f"/finance/unit-trace/{u.id}?as_of=2026-11-16").text
     assert html.count('class="ut-stack"') == 2 and "max-width: 700px" in html
     assert 'data-label="Amount"' in html and 'data-label="Sequential ID"' in html and 'data-label="Contract"' in html
+
+
+def test_the_page_omits_the_card_while_history_is_incomplete_and_says_why_payback_is_unknown(admin_client, ctx):
+    u = corolla(ctx, contract_extra=dict(payment_amount="350.00", pay_schedule="Monthly"))
+    html = admin_client.get(f"/finance/unit-trace/{u.id}?as_of=2026-12-16").text
+    assert 'id="break-even"' not in html and "Break-even" not in html
+    assert "Why payback is unknown" in html and "No payment export covers 2026-11-16 to 2026-12-16" in html

@@ -52,8 +52,9 @@
 </div>
 
 
-{# --- Break-even estimate: an estimate, kept apart from every recorded figure --- #}
+{# --- Break-even estimate: only when history and costs are complete (else t.break_even is None and the card is omitted) --- #}
 {% set be = t.break_even %}
+{% if be %}
 <div class="card" id="break-even">
   <h2 class="card-title">Break-even <span class="badge badge-yellow">Estimate</span></h2>
   <p class="form-hint">When cash received should cover the recorded purchase costs, before labour. Worked out from this vehicle's own contract payment and schedule. Not a recorded figure and never added to one.</p>
@@ -80,6 +81,7 @@
   {% endif %}
   {% if be.assumptions %}<p class="form-hint">What this assumes:</p><ul id="be-assumptions">{% for a in be.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
 </div>
+{% endif %}
 
 {# --- Conflicts and missing history: shown before any figures so they are not missed --- #}
 <div class="card" id="gaps">
