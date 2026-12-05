@@ -42,6 +42,93 @@ Then add a row to the table and a section below, in the same commit as the next 
 | [`v0.1.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.1.0) | 2026-11-08 | 009 | First labelled release. Google Form purchase catch-up: importer and review-queue changes; 52 purchases imported as Pending |
 | [`v0.2.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.2.0) | 2026-11-16 | fh02 | Frazer Export Helper; Monthly Review flags transactions missing from a later export and records a reviewer's decision (row added with v0.3.0; the full notes are on the release page) |
 | [`v0.3.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.3.0) | 2026-12-05 | so04 | Parts, Shop Readiness, paged Transactions list, Unit Cash Trace; employees can open Parts and Shop Readiness; repeat protection on Record Purchase |
+| [`v0.4.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.4.0) | 2026-12-05 | mp01 | Guided Monthly Preparation (Slice 1a): guided card, preparation settings (off by default), three outcomes for missing records, sign-off with change tracking, CPA workbook; Stage 1 audit fixes |
+
+## v0.4.0 (2026-12-05)
+
+**Guided Monthly Preparation (Slice 1a) and the Stage 1 fixes from the v0.3.0 audits.** It names the application as deployed on ubuntu-dev on 2026-12-05, at commit `d4a393dbb64f75f0a391d8dd21744d213cb1debc`, with Alembic revision `mp01`. This is a MINOR release: it adds a migration and changes what administrators see and can record in Monthly Review.
+
+### What changed in this release (since `v0.3.0`, `ad65de3`)
+
+**Guided Monthly Preparation (administrators)**
+
+- **A guided card at the top of Monthly Review:** four plain-language steps, one next action, and a standing "Not reconciled · Not closed" label. The detailed close view is still there, collapsed below it.
+- **Preparation settings, both off by default:** a single-owner preparation sign-off, and one administrator recording a source as not required. Each change needs a reason and is kept as history. While single-owner mode is on, a sign-off records the reviewer and says that independent review was not performed. It is never called reconciliation or close.
+- **Missing records end in one of three ways:** Evidence received; Not required, with a reason; or Missing — disclosed to CPA. A disclosed gap stays visible in the app and in the workbook. General manual resolution of a missing-record issue is no longer offered.
+- **Undated Frazer snapshots:** the upload is kept as it is. An administrator may record the export date, with who, when and on what basis, or record it as Unknown.
+- **Preparation sign-off:** allowed once the month has ended and every record is received, not required or disclosed. If exceptions are still open, they must be acknowledged first. A sign-off can be withdrawn with a reason.
+- **After sign-off:** a "Changed since sign-off" list shows when, who and what for the month's records, issues, Frazer uploads and decisions, and purchase edits, including a purchase moved into or out of the month. What cannot be detected is stated next to it. Sign-offs and withdrawals stay in a visible history. Earlier disclosures stay visible with their status now. A withdrawn sign-off is never shown as current.
+- **CPA workbook (download):** seven tabs covering scope, purchases, non-purchase transactions, Frazer payment and late-fee entries, snapshots and evidence, and open exceptions. Every tab says "Figures as of <generation time>", and the cover separates the sign-off as recorded then from the current data. Generating it writes nothing.
+- **Purchase review queue:** a month filter, and a link back to that month's preparation.
+
+**Stage 1 fixes (from two independent audits of v0.3.0, each reproduced first)**
+
+- **Unit Cash Trace:**
+  - Payment coverage must be continuous. A declared export range is used first, and any uncovered day is a named gap, with no payback or break-even estimate.
+  - A down payment counts only when it appears as Frazer's own "Down Payment" entry.
+  - The duplicate-VIN warning appears only on the vehicles it concerns.
+- **Purchases:**
+  - An explicit $0.00 shipping cost or fee is kept as zero, and a blank stays unknown.
+  - Employees no longer see a vehicle's acquisition cost.
+- **Transactions:** fields that belong to a purchase can be changed only through that purchase.
+- **Vehicle Reconciliation:** an upload that can't be loaded is refused on its own, and the other uploads are still used. Refresh no longer fails.
+- **Dashboard:** the money figures say what they cover (this app's records, not Frazer) and how many vehicles have no cost recorded.
+
+### Schema (Alembic): `so04` to `mp01`
+
+| Revision | Change |
+|---|---|
+| `mp01` | Two new insert-only tables: `preparation_policy_settings` and `review_export_dates` |
+
+No existing table or row changes. `mp01` refuses to downgrade while either new table has rows.
+
+### Access
+
+No new access. Monthly Review, the preparation actions and the CPA workbook are administrator-only, as Monthly Review already was. Employees are refused all of them (checked). Employees no longer see a vehicle's acquisition cost on purchase pages.
+
+### Data effect (counts only)
+
+None to existing records. Every existing table had the same rows and contents before and after the migration (47 tables compared): 1,022 purchases, 1,026 transactions, 159 vehicles, 9 documents. Both new tables are empty. Both preparation settings are at their defaults (two-person sign-off, two administrators for "not required") and stay so until the owner enables them.
+
+### Validation
+
+- **Full automated suite:** 816 passed and 7 skipped, in random order. The skipped tests are opt-in PostgreSQL tests; the shop, vehicle-reconciliation and receipt PostgreSQL tests, and the earlier migration round-trips, were run separately on disposable databases.
+- **Browser acceptance:** 66 checks in headless Chromium at iPhone width on disposable PostgreSQL, with synthetic accounts and synthetic months. It covered the full preparation-to-workbook path, a month with missing records and unresolved Frazer entries, and the after-sign-off behaviour (new evidence, an edited purchase, a disclosure later satisfied, withdrawal, and an unrelated month). **Not tested in Safari or on a physical iPhone.**
+- **Migration rehearsal on a copy restored from the pre-deployment backup:** the upgrade left all 47 existing tables identical. The downgrade returned identical data and an identical schema, and the re-upgrade was clean.
+- **The deployed code on that migrated copy:** 51 HTTP checks passed, with synthetic accounts. They covered sign-in, the guided Monthly Review, the administrator's workbook download (7 tabs, each dated), purchases, Parts and Shop Readiness, and employee refusals of the finance pages, the workbook and every preparation action. One synthetic parts purchase was saved once even though the form was submitted twice, and no vehicle changed.
+- **The previous release on the migrated schema:** it was run against the `mp01` copy and worked normally (sign-in, Monthly Review, purchases, Parts, Shop Readiness, Transactions). Returning to the previous code therefore does not require a schema downgrade.
+- **Before deploying:** a restore-verified backup.
+- **After deploying:**
+  - `/login` answered 200, and every protected page sent a signed-out visitor to sign-in.
+  - No table changed between the migration and the restart.
+  - Both new tables were empty.
+  - The service journal was clean.
+
+### Deployment status
+
+Deployed to ubuntu-dev on 2026-12-05:
+
+1. `main` was fast-forwarded from `ad65de3` to `d4a393dbb64f75f0a391d8dd21744d213cb1debc`.
+2. `alembic upgrade head` took the schema from `so04` to `mp01`.
+3. `rto-web` was restarted and has run the new code since 22:49:23 UTC.
+
+The tag is on the documentation commit that follows; the running code is identical to it.
+
+### Not in this release
+
+- The "Choose vehicle" picker on the purchase form is still excluded.
+- The open Slice 1b decisions (PD-04 to PD-08) are not built: late fees, the cash-account code, conflicting Frazer entries, purchase and transaction review sync, and the close calendar.
+
+### Known defect (unchanged from v0.3.0)
+
+Saving two or more `Transaction` or `Purchase` rows in one database flush still fails on the production schema (native-enum declarations in the models). No code path does that, and this release adds none.
+
+### Still open
+
+- A check in Safari on a physical iPhone.
+- The owner enabling the preparation settings, if wanted.
+- Signing in with the owner's own account. The deployed code's signed-in checks ran on the restored copy, not on the live database.
+- The items listed under v0.3.0.
 
 ## v0.3.0 (2026-12-05)
 

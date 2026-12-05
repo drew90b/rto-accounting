@@ -18,14 +18,14 @@ Update this file as work is completed.
 
 ## Completed Work
 
-### 2026-12-05 — Guided Monthly Preparation, Slice 1a (branch `feature/guided-prep-1a`; not merged, not deployed)
+### 2026-12-05 — Guided Monthly Preparation, Slice 1a (deployed 2026-12-05 in v0.4.0)
 
 - **What:** a guided preparation card at the top of Monthly Review (four plain-language steps, one next action, "Not reconciled · Not closed"), explicit preparation policies, three outcomes for missing-record issues, supplied export dates for undated snapshots, a preparation sign-off, a 7-tab CPA workbook, and a month filter on the purchase review queue. Details in `docs/monthly_review.md`, "Guided preparation".
 - **Owner decisions (2026-12-05):** PD-01 single-owner sign-off only when explicitly configured, recording the reviewer and that independent review was not performed; PD-02 one administrator may record Square or the floor-plan statement as not required, with a reason and an evidence reference where one exists; PD-03 missing-record issues end as Evidence received, Not required, or Missing — disclosed to CPA, and a disclosed gap stays visible in the app and the workbook.
 - **Migration `mp01`:** two new insert-only tables, `preparation_policy_settings` and `review_export_dates`. No existing table or row changes. Downgrade refuses while either holds rows.
 - **Tests:** 17 new (15 in `tests/test_guided_preparation.py`, 2 in `tests/test_monthly_review.py`); 7 existing Monthly Review tests changed, 4 for PD-03 (the old guarantees kept for issues PD-03 does not cover) and 3 for the new layout. Full suite 791 passed, 7 skipped.
 - **After sign-off (correction, same day):** "Changed since sign-off" with when/who/what and stated detection limits, sign-off and withdrawal history, a summary kept in the sign-off record, earlier disclosures shown with their current status, and "Figures as of <generation time>" on every workbook tab. No migration. 6 new tests in `tests/test_after_signoff.py`; full suite 797 passed, 7 skipped.
-### 2026-12-05 — Stage 1 stabilisation after the v0.3.0 audits (branch `stabilize/stage1`; not merged, not deployed)
+### 2026-12-05 — Stage 1 stabilisation after the v0.3.0 audits (deployed 2026-12-05 in v0.4.0)
 
 Two independent audits of v0.3.0 reported defects. Each one fixed below was reproduced first. No migration, no new
 permission, no business-rule change.
