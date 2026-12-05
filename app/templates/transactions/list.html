@@ -5,10 +5,15 @@
 <div class="page-header">
   <h1 class="page-title">Transactions</h1>
   <div class="page-header-actions">
-    <a href="/transactions/export{% if date_from or date_to %}?date_from={{ date_from }}&date_to={{ date_to }}{% endif %}" class="btn btn-secondary">Export Excel</a>
+    <a href="/transactions/export{% if date_from or date_to %}?date_from={{ date_from }}&date_to={{ date_to }}{% endif %}" class="btn btn-secondary"
+       title="Exports every transaction in the date range. The type, line, revenue stream and review filters are not applied.">Export Excel: {{ 'all in date range' if date_from or date_to else 'all transactions' }}</a>
     <a href="/transactions/new" class="btn btn-primary">+ Log Transaction</a>
   </div>
 </div>
+
+{% if type_filter or business_line_filter or revenue_stream_filter or review_status_filter %}
+<p class="form-hint" id="export-note">Export Excel includes every transaction in the date range{% if not (date_from or date_to) %} (no dates chosen: all transactions){% endif %}. The type, line, revenue stream and review filters do not apply to it.</p>
+{% endif %}
 
 <form class="filter-bar" method="get">
   <select name="transaction_type">
@@ -41,7 +46,7 @@
   <a href="/transactions/" class="btn btn-secondary">Clear</a>
 </form>
 
-<div class="table-container">
+<div class="table-container mr-scroll">
   <table>
     <thead>
       <tr>

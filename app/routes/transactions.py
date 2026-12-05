@@ -34,6 +34,14 @@ def _d(val: str) -> Optional[Decimal]:
         return None
 
 
+def _page_number(raw) -> int:
+    """The page asked for. Anything that is not a whole number (abc, 2.5, blank) means page 1, not an error page."""
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 1
+
+
 @router.get("/", response_class=HTMLResponse)
 def list_transactions(
     request: Request,
@@ -44,7 +52,7 @@ def list_transactions(
     review_status: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
-    page: int = 1,
+    page: str = "1",
 ):
     from datetime import date
     query = db.query(Transaction)
@@ -62,7 +70,7 @@ def list_transactions(
         query = query.filter(Transaction.transaction_date <= date.fromisoformat(date_to))
     total = query.count()
     pages = max(1, -(-total // PAGE_SIZE))
-    page = min(max(page, 1), pages)
+    page = min(max(_page_number(page), 1), pages)
     # Newest first, as before. The id breaks ties between transactions on the
     # same date so a row cannot appear on two pages or on none.
     txns = (

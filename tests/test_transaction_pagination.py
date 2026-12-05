@@ -106,7 +106,11 @@ def test_bad_page_numbers_are_clamped(admin_client, db):
     assert len(row_ids(admin_client.get("/transactions/?page=0").text)) == 3
     assert len(row_ids(admin_client.get("/transactions/?page=-4").text)) == 3
     assert len(row_ids(admin_client.get("/transactions/?page=99").text)) == 3
-    assert admin_client.get("/transactions/?page=abc").status_code == 422
+    for junk in ("abc", "2.5", "", "%20", "1e3", "99999999999999999999999"):      # not whole numbers, or absurd: never an error page
+        r = admin_client.get(f"/transactions/?page={junk}")
+        assert r.status_code == 200 and len(row_ids(r.text)) == 3, junk
+    make_transactions(db, 60)
+    assert "Page 1 of 2" in admin_client.get("/transactions/?page=abc").text        # junk means page 1
 
 
 def test_one_page_or_empty_list_has_no_pager(admin_client, db):
@@ -126,3 +130,50 @@ def test_export_still_includes_everything(admin_client, db):
 
 def test_employee_still_cannot_open_the_list(employee_client):
     assert employee_client.get("/transactions/?page=2", follow_redirects=False).status_code == 403
+
+
+def test_all_six_filters_survive_paging_together(admin_client, db):
+    from app.models.enums import RevenueStream
+    keep = make_transactions(
+        db, 52, start=date(2026, 3, 1), step_days=0, transaction_type=TransactionType.sale,
+        business_line=BusinessLine.car, revenue_stream=RevenueStream.car_sale, review_status=ReviewStatus.reviewed)
+    make_transactions(db, 6, start=date(2026, 3, 1), step_days=0, transaction_type=TransactionType.sale,
+                      business_line=BusinessLine.car, revenue_stream=RevenueStream.car_sale)       # pending: filtered out
+    make_transactions(db, 6, start=date(2026, 3, 1), step_days=0)                                  # other type and stream
+    url = ("/transactions/?transaction_type=sale&business_line=car&revenue_stream=car_sale"
+           "&review_status=reviewed&date_from=2026-03-01&date_to=2026-03-31")
+    html = admin_client.get(url).text
+    assert "52 transactions" in html and "Page 1 of 2" in html
+    link = re.search(r'href="(/transactions/\?[^"]*page=2)"', html).group(1).replace("&amp;", "&")
+    for part in ("transaction_type=sale", "business_line=car", "revenue_stream=car_sale", "review_status=reviewed",
+                 "date_from=2026-03-01", "date_to=2026-03-31"):
+        assert part in link, part
+    ids = row_ids(admin_client.get(link).text)
+    assert len(ids) == 2 and set(ids) <= {t.id for t in keep}
+
+
+def test_the_table_scrolls_sideways_on_a_phone_instead_of_being_cut_off(admin_client, db):
+    make_transactions(db, 3)
+    assert 'class="table-container mr-scroll"' in admin_client.get("/transactions/").text
+
+
+def test_the_export_link_says_it_ignores_the_other_filters(admin_client, db):
+    make_transactions(db, 3)
+    plain = admin_client.get("/transactions/").text
+    assert "Export Excel: all transactions" in plain and 'id="export-note"' not in plain
+    dated = admin_client.get("/transactions/?date_from=2026-01-01&date_to=2026-01-31").text
+    assert "Export Excel: all in date range" in dated and "date_from=2026-01-01&date_to=2026-01-31" in dated
+    assert 'id="export-note"' not in dated                           # dates alone are what the export honours
+    filtered = admin_client.get("/transactions/?business_line=car&date_from=2026-01-01").text
+    note = re.search(r'id="export-note">(.*?)</p>', filtered, re.S).group(1)
+    assert "every transaction in the date range" in note and "do not apply" in note
+
+
+def test_export_ignores_type_line_stream_and_review_filters(admin_client, db):
+    """The behaviour the link now describes (unchanged): only the dates narrow the export."""
+    import openpyxl
+    make_transactions(db, 5, transaction_type=TransactionType.overhead)
+    make_transactions(db, 3, transaction_type=TransactionType.collection, business_line=BusinessLine.golf_cart)
+    url = "/transactions/export?date_from=2026-01-01&date_to=2026-12-31&business_line=golf_cart&transaction_type=collection"
+    wb = openpyxl.load_workbook(io.BytesIO(admin_client.get(url).content))
+    assert wb.active.max_row == 1 + 8
