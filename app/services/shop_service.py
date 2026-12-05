@@ -60,7 +60,7 @@ class LineView:
     usable: int = 0
     unusable: int = 0
     outstanding: int = 0
-    stored: list = field(default_factory=list)        # [(location name, usable units)], largest first
+    stored: list = field(default_factory=list)        # [(place, usable units)], largest first; place is a bin or "the vehicle (…)"
     shipments: list = field(default_factory=list)     # [(ShopShipment, units of this line)], not voided
     shipped: int = 0
     receipts: list = field(default_factory=list)      # every receipt, including voided
@@ -75,7 +75,7 @@ def view_line(line: ShopOrderLine) -> LineView:
         v.usable += r.quantity_usable
         v.unusable += r.quantity_unusable
         if r.quantity_usable:
-            by_place[r.location.name] = by_place.get(r.location.name, 0) + r.quantity_usable
+            by_place[r.place_label] = by_place.get(r.place_label, 0) + r.quantity_usable
     v.stored = sorted(by_place.items(), key=lambda kv: (-kv[1], kv[0]))
     v.outstanding = max(0, line.quantity_ordered - line.quantity_cancelled - v.usable)
     v.shipments = [(sl.shipment, sl.quantity) for sl in line.shipment_lines if sl.shipment.voided_at is None]
@@ -308,6 +308,9 @@ def void_shipment(db: Session, user: User, shipment: ShopShipment, reason: str) 
 
 # --- Receiving ---------------------------------------------------------------------------------------------------
 
+# The receive form's value for "Inside the intended vehicle" (any other value is a storage place id).
+INSIDE_VEHICLE = "vehicle"
+
 def _lock_line(db: Session, line_id: int) -> ShopOrderLine:
     """Row lock (PostgreSQL) so two phones receiving the same line are counted one after the other."""
     return (db.query(ShopOrderLine).filter(ShopOrderLine.id == line_id)
@@ -339,12 +342,20 @@ def receive(db: Session, user: User, line: ShopOrderLine, token: str, usable, un
         raise ShopError(f"Only {v.outstanding} still outstanding on this line. If more arrived than were ordered, "
                         "add an order line for the extra first.")
     location = None
+    inside_vehicle = False
     if n_usable:
-        if not str(location_id or "").strip().isdigit():
-            raise ShopError("Choose the shelf or bin the usable parts were put in.")
-        location = db.query(ShopLocation).filter(ShopLocation.id == int(location_id), ShopLocation.active.is_(True)).first()
-        if location is None:
-            raise ShopError("Choose a shelf or bin from the list.")
+        choice = str(location_id or "").strip()
+        if choice == INSIDE_VEHICLE:
+            # The vehicle is the line's own existing link; there is nothing else to pick (REQ-SO-24).
+            if line.unit_id is None or line.unit is None:
+                raise ShopError("This part has no linked vehicle, so it cannot be stored inside one. Choose a shelf or bin.")
+            inside_vehicle = True
+        elif not choice.isdigit():
+            raise ShopError("Choose the shelf or bin the usable parts were put in, or inside the intended vehicle.")
+        else:
+            location = db.query(ShopLocation).filter(ShopLocation.id == int(choice), ShopLocation.active.is_(True)).first()
+            if location is None:
+                raise ShopError("Choose a shelf or bin from the list.")
     shipment = None
     if str(shipment_id or "").strip().isdigit():
         shipment = next((s for s, _ in v.shipments if s.id == int(shipment_id)), None)
@@ -353,6 +364,7 @@ def receive(db: Session, user: User, line: ShopOrderLine, token: str, usable, un
 
     receipt = ShopReceipt(line_id=line.id, shipment_id=shipment.id if shipment else None, quantity_usable=n_usable,
                           quantity_unusable=n_unusable, location_id=location.id if location else None,
+                          stored_inside_vehicle=inside_vehicle,
                           note=(note or "").strip() or None, submission_token=token, received_by_user_id=user.id)
     try:
         with db.begin_nested():

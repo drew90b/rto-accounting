@@ -18,19 +18,23 @@
 
   {% if not v.outstanding %}
     <p><strong>Nothing is outstanding on this line.</strong></p>
-  {% elif not locations %}
-    <div class="alert alert-error">No shelves or bins are set up yet. An administrator adds them under Parts → Shelves and bins.</div>
   {% else %}
   <form method="post" action="/shop/lines/{{ line.id }}/receive" class="shop-form" id="receive-form">
     <input type="hidden" name="token" value="{{ token }}">
     <div class="form-group"><label for="usable">{{ 'How many usable parts do you have?' if line.fulfilment == 'in_hand' else 'How many usable parts arrived?' }}</label>
       <input type="number" id="usable" name="usable" min="0" max="{{ v.outstanding }}" value="{{ form.usable or (v.outstanding if line.fulfilment == 'in_hand' else '') }}" inputmode="numeric" required>
       <span class="form-hint">{{ v.outstanding }} still outstanding.</span></div>
-    <div class="form-group"><label for="location_id">Shelf or bin</label>
+    <div class="form-group"><label for="location_id">Where did the usable parts go?</label>
       <select id="location_id" name="location_id">
         <option value="">Choose where you put them</option>
-        {% for l in locations %}<option value="{{ l.id }}" {% if form.location_id == l.id|string %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
-      </select></div>
+        {% if line.unit %}<optgroup label="In the vehicle">
+          <option value="vehicle" {% if form.location_id == 'vehicle' %}selected{% endif %}>Inside the intended vehicle — {{ m.unit_title(line.unit) }}, {{ m.unit_desc(line.unit) }}</option>
+        </optgroup>{% endif %}
+        {% if locations %}<optgroup label="Shelves and bins">
+          {% for l in locations %}<option value="{{ l.id }}" {% if form.location_id == l.id|string %}selected{% endif %}>{{ l.name }}</option>{% endfor %}
+        </optgroup>{% endif %}
+      </select>
+      {% if not locations %}<span class="form-hint">No shelves or bins are set up yet. An administrator adds them under Parts → Shelves and bins.</span>{% endif %}</div>
     {% if v.shipments|length > 1 %}
     <div class="form-group"><label for="shipment_id">Which shipment? (optional)</label>
       <select id="shipment_id" name="shipment_id"><option value="">Not sure</option>

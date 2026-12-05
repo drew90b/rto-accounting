@@ -12,6 +12,7 @@ from datetime import datetime
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint,
 )
+from sqlalchemy import false as sa_false
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -137,7 +138,9 @@ class ShopReceipt(Base):
         CheckConstraint("quantity_usable >= 0", name="ck_shop_receipt_usable"),
         CheckConstraint("quantity_unusable >= 0", name="ck_shop_receipt_unusable"),
         CheckConstraint("quantity_usable + quantity_unusable >= 1", name="ck_shop_receipt_something"),
-        CheckConstraint("quantity_usable = 0 OR location_id IS NOT NULL", name="ck_shop_receipt_location"),
+        # Usable parts go somewhere: a shelf or bin, or inside the line's own vehicle (migration so04). Never both.
+        CheckConstraint("quantity_usable = 0 OR location_id IS NOT NULL OR stored_inside_vehicle", name="ck_shop_receipt_location"),
+        CheckConstraint("NOT (stored_inside_vehicle AND (location_id IS NOT NULL OR quantity_usable = 0))", name="ck_shop_receipt_one_place"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -146,6 +149,9 @@ class ShopReceipt(Base):
     quantity_usable = Column(Integer, nullable=False)
     quantity_unusable = Column(Integer, nullable=False, default=0)
     location_id = Column(Integer, ForeignKey("shop_locations.id"), nullable=True)
+    # True when the usable parts went inside the line's own vehicle instead of a shelf or bin. The vehicle is never stored
+    # here: it is always the line's existing vehicle link, so it cannot drift from it.
+    stored_inside_vehicle = Column(Boolean, nullable=False, default=False, server_default=sa_false())
     note = Column(Text, nullable=True)
     submission_token = Column(String(64), nullable=False, unique=True)
     received_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -159,3 +165,13 @@ class ShopReceipt(Base):
     location = relationship("ShopLocation")
     received_by = relationship("User", foreign_keys=[received_by_user_id])
     voided_by = relationship("User", foreign_keys=[voided_by_user_id])
+
+    @property
+    def place_label(self) -> str:
+        """Where the usable parts are: the bin's name, or the vehicle they were put inside (identity only, REQ-SO-10)."""
+        if self.stored_inside_vehicle:
+            u = self.line.unit
+            who = (u.unit_id or f"Unit {u.id}") if u is not None else ""
+            desc = " ".join(str(x) for x in (u.year, u.make, u.model) if x) if u is not None else ""
+            return "the vehicle (" + ", ".join(x for x in (who, desc) if x) + ")" if who else "the vehicle"
+        return self.location.name if self.location is not None else ""

@@ -65,7 +65,7 @@
     {% for r in v.receipts %}
     <div class="vr-event {{ 'shop-void' if r.voided_at }}">
       <strong>{% if r.voided_at %}Voided receipt{% else %}Received{% endif %}</strong> · {{ r.received_by.display_name }} · <span class="vr-date">{{ m.when(r.received_at) }}</span>
-      <div>{{ r.quantity_usable }} usable{% if r.location %} into {{ r.location.name }}{% endif %}{% if r.quantity_unusable %}, {{ r.quantity_unusable }} unusable{% endif %}{% if r.note %} — {{ r.note }}{% endif %}</div>
+      <div>{{ r.quantity_usable }} usable{% if r.place_label %} into {{ r.place_label }}{% endif %}{% if r.quantity_unusable %}, {{ r.quantity_unusable }} unusable{% endif %}{% if r.note %} — {{ r.note }}{% endif %}</div>
       {% if r.voided_at %}<div class="form-hint">Voided by {{ r.voided_by.display_name }}, {{ m.when(r.voided_at) }}: {{ r.void_reason }}</div>
       {% elif is_admin %}
       <form method="post" action="/shop/receipts/{{ r.id }}/void" class="shop-inline">

@@ -18,6 +18,13 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-05 — Receiving option "Inside the intended vehicle" (branch `feature/shop-receive-in-vehicle`; not merged, not deployed)
+
+- **What:** the receive form's storage place now offers **Inside the intended vehicle**, named with the vehicle's unit number and description, next to the shelves and bins (REQ-SO-24). It uses the part line's existing vehicle link, so nothing else is chosen or stored, and it is refused for a line with no linked vehicle. Receiving into a shelf or bin is unchanged. With the new option, receiving works even before any bin has been set up.
+- **Shown:** a place inside the vehicle reads "the vehicle (U-0003, 2015 DEMOMAKE WAGON)" on the vehicle page, in its receipt history, in the Parts card on the purchase page, and in Shop Readiness.
+- **Migration `so04`:** adds `shop_receipts.stored_inside_vehicle` (boolean, not null, default false) and replaces one check. `ck_shop_receipt_location` now also accepts "inside the vehicle", and a new `ck_shop_receipt_one_place` forbids both a bin and the vehicle, or the vehicle with no usable part. Existing receipts keep their meaning. Downgrade refuses while any receipt is stored inside a vehicle.
+- **Tests:** 14 new; full suite 709 passed, 5 skipped, with the PostgreSQL concurrency tests run. Migration upgrade, refused downgrade, clean downgrade and re-upgrade checked on an isolated PostgreSQL database seeded at `so03`.
+
 ### 2026-11-16 — Shop Readiness list (approved 2026-11-18; feature branch, not merged, not deployed)
 
 - **What:** a new page, Shop Readiness (`/shop/readiness/`), open to any signed-in user like Parts. One shared list of up to five cars in progress. Each car shows its status, one next action (what, owner name, due date, overdue flag), its outstanding parts with the expected arrival when a shipment has one, and the bins holding parts already received. Cars can be reordered and taken off; actions are completed or cancelled with a reason. Nothing is deleted.
