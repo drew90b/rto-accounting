@@ -190,3 +190,58 @@ def test_sign_in_is_required_and_admins_can_use_it_too(anon_client, admin_client
     u = mkunit(db)
     assert "Added" in said(mark(admin_client, u))
     assert 'href="/shop/readiness/"' in admin_client.get(HOME).text
+
+
+# --- Benchmark C-02B (2026-12-06) -----------------------------------------------------------------------------------
+
+def ship(client, line, tracking, expected, quantity):
+    r = client.post(f"/shop/lines/{line.id}/shipments", follow_redirects=False,
+                    data={"tracking": tracking, "expected_date": expected.isoformat(), "quantity": str(quantity)})
+    assert r.status_code == 303
+
+
+def test_an_arrived_shipment_no_longer_makes_the_part_look_late(employee_client, db):
+    from app.models.shop import ShopShipment
+    u = mkunit(db)
+    b3 = mkbin(db)
+    mark(employee_client, u)
+    order(employee_client, u, description="Front brake rotor", quantity="2")
+    rotor = db.query(ShopOrderLine).one()
+    first, second = date.today() - timedelta(days=5), date.today() + timedelta(days=2)
+    ship(employee_client, rotor, "1ZFIRST", first, 1)
+    ship(employee_client, rotor, "1ZSECOND", second, 1)
+    assert f"expected {first.strftime('%b %-d')} (late)" in flat(page(employee_client)[0])     # truly late before it arrives
+    s1 = db.query(ShopShipment).filter(ShopShipment.tracking == "1ZFIRST").one()
+    assert receive(employee_client, rotor, 1, b3, shipment_id=str(s1.id)).status_code == 303
+    text = flat(page(employee_client)[0])
+    assert "1 outstanding: Front brake rotor" in text
+    assert f"expected {second.strftime('%b %-d')}" in text and "(late)" not in text           # the open shipment's date
+    assert "Received: 1 in Bin B3" in text
+
+
+def test_a_receipt_without_a_shipment_closes_shipments_only_when_everything_shipped_arrived(employee_client, db):
+    u = mkunit(db)
+    b3 = mkbin(db)
+    mark(employee_client, u)
+    order(employee_client, u, description="Wiper blade", quantity="3")
+    line = db.query(ShopOrderLine).one()
+    late = date.today() - timedelta(days=3)
+    ship(employee_client, line, "1ZONLY", late, 2)
+    assert receive(employee_client, line, 1, b3).status_code == 303       # which shipment? not said: still possibly late
+    assert "(late)" in flat(page(employee_client)[0])
+    assert receive(employee_client, line, 1, b3).status_code == 303       # both shipped units have now arrived
+    text = flat(page(employee_client)[0])
+    assert "1 outstanding: Wiper blade" in text and "(late)" not in text and "no arrival date recorded" in text
+
+
+def test_the_sales_handoff_shows_where_received_parts_are(employee_client, db):
+    u = mkunit(db)
+    b3 = mkbin(db)
+    order(employee_client, u, description="Floor mats", quantity="1")
+    line = db.query(ShopOrderLine).one()
+    assert receive(employee_client, line, 1, b3).status_code == 303
+    u.status = UnitStatus.frontline_ready
+    db.commit()
+    handoff = flat(page(employee_client)[1])
+    assert "Parts received for this car: 1 in Bin B3" in handoff and f"/shop/vehicles/{u.id}" in page(employee_client)[1]
+

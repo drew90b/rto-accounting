@@ -99,6 +99,7 @@
     {% if c.action %}<div class="shop-warn">Open action: {{ c.action.description }} ({{ c.action.owner_name }}, due {{ c.action.due_date.strftime('%b %-d') }})
       <form method="post" action="/shop/readiness/actions/{{ c.action.id }}/done" style="display:inline;"><button type="submit" class="btn btn-sm btn-secondary">Mark done</button></form></div>{% endif %}
     {% for p in c.parts %}<div class="shop-warn">Part still outstanding: {{ p.outstanding }} × {{ p.description }}</div>{% endfor %}
+    {% if c.stored %}<div class="shop-stored">Parts received for this car: {% for name, n in c.stored %}{{ n }} in <strong>{{ name }}</strong>{{ ', ' if not loop.last }}{% endfor %} · <a href="/shop/vehicles/{{ c.unit.id }}">Open parts for this car</a></div>{% endif %}
     {% if c.priority %}<form method="post" action="/shop/readiness/priorities/{{ c.priority.id }}/remove" style="margin-top:6px;"><button type="submit" class="btn btn-sm btn-secondary">Take off the top {{ limit }}</button></form>{% endif %}
   </div>
   {% else %}<p class="form-hint">No car is Frontline ready.</p>{% endfor %}

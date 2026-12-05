@@ -50,7 +50,7 @@ def _car(db: Session, unit: Unit, today: date, priority: Optional[ShopPriority] 
     for v in views:
         if not v.outstanding:
             continue
-        dates = [s.expected_date for s, _ in v.shipments if s.expected_date]
+        dates = [s.expected_date for s, _ in v.open_shipments if s.expected_date]      # arrived shipments don't count
         parts.append(PartView(v.line.description, v.outstanding, min(dates) if dates else None,
                               v.line.fulfilment == "in_hand", v.line.id))
     actions = db.query(ShopAction).filter(ShopAction.unit_id == unit.id).order_by(ShopAction.id.desc()).all()

@@ -18,6 +18,17 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-06 — Shop Readiness: arrived shipments are no longer "late", and the sales handoff shows where parts are (not yet deployed)
+
+- **Why (benchmark C-02B):**
+  - A car whose first shipment (expected Nov 27) had arrived still showed "expected Nov 27 (late)" while its second shipment (Dec 4) was on its way. This was a false morning alarm.
+  - A car on the sales handoff list didn't say that its received parts were on Shelf A1, so parts could be stranded at delivery.
+- **What:**
+  - A part's expected date comes only from shipments that have not arrived. A shipment has arrived when receipts recorded against it cover its quantity. Receipts that don't name a shipment close shipments only once everything shipped has arrived; nothing is guessed.
+  - Handoff rows show "Parts received for this car: n in <place>" with a link to the car's parts.
+  - No migration.
+- **Tests:** 3 new in `tests/test_shop_readiness.py`, each failing before the change; full suite 842 passed, 9 skipped; browser acceptance on PostgreSQL 51/51 and 66/66.
+
 ### 2026-12-06 — Units: a VIN already on another unit is refused (not yet deployed)
 
 - **Why:** one car must be one unit, or its costs split. On the manual unit form, an exact repeated VIN crashed the save (losing what was typed), and the same VIN in other capitals or with spaces was accepted as a second car, because the database's uniqueness check is case-sensitive.

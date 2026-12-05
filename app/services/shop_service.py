@@ -62,6 +62,7 @@ class LineView:
     outstanding: int = 0
     stored: list = field(default_factory=list)        # [(place, usable units)], largest first; place is a bin or "the vehicle (…)"
     shipments: list = field(default_factory=list)     # [(ShopShipment, units of this line)], not voided
+    open_shipments: list = field(default_factory=list)  # the same, minus shipments that have arrived (benchmark C-02B)
     shipped: int = 0
     receipts: list = field(default_factory=list)      # every receipt, including voided
 
@@ -80,6 +81,19 @@ def view_line(line: ShopOrderLine) -> LineView:
     v.outstanding = max(0, line.quantity_ordered - line.quantity_cancelled - v.usable)
     v.shipments = [(sl.shipment, sl.quantity) for sl in line.shipment_lines if sl.shipment.voided_at is None]
     v.shipped = sum(q for _, q in v.shipments)
+    # A shipment has arrived once receipts recorded against it cover its quantity (usable or not: it arrived). Receipts
+    # recorded without naming a shipment can't be assigned to one, so they close shipments only when everything shipped
+    # has arrived. An arrived shipment's date must never make the part look late (C-02B, 2026-12-06).
+    arrived = {}
+    total_arrived = 0
+    for r in line.receipts:
+        if r.voided_at is None:
+            n = r.quantity_usable + r.quantity_unusable
+            total_arrived += n
+            if r.shipment_id is not None:
+                arrived[r.shipment_id] = arrived.get(r.shipment_id, 0) + n
+    if total_arrived < v.shipped:
+        v.open_shipments = [(s, q - arrived.get(s.id, 0)) for s, q in v.shipments if arrived.get(s.id, 0) < q]
     return v
 
 
