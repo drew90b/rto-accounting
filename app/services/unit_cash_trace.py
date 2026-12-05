@@ -40,8 +40,8 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
-from decimal import Decimal, InvalidOperation
+from datetime import date, timedelta
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -58,7 +58,12 @@ ZERO = Decimal("0.00")
 APPLIED = {"contract": "applied_contract", "interest": "applied_interest", "fees": "applied_fees"}
 APPLIED_OTHER = ("applied_pickup_note", "applied_other_receivables", "applied_repairs", "applied_recurring_fees")
 SNAPSHOT_MONEY = ("sales_price", "down_payment", "amount_financed", "total_payments_received",
-                  "contract_balance_received", "balance", "principal_balance", "fees_owed")
+                  "contract_balance_received", "balance", "principal_balance", "fees_owed", "payment_amount")
+# Days between payments for each pay schedule Frazer can report (its "Pay Schedule" text is normalised first). Anything else
+# is not guessed: the break-even estimate is then "unknown".
+SCHEDULE_DAYS = {"weekly": Decimal("7"), "biweekly": Decimal("14"), "semimonthly": Decimal("15.2185"), "monthly": Decimal("30.4375")}
+SCHEDULE_NAMES = {"weekly": "weekly", "biweekly": "every two weeks", "semimonthly": "twice a month", "monthly": "monthly"}
+DAYS_PER_MONTH = Decimal("30.4375")
 
 
 # --- result shapes ------------------------------------------------------------------------------------------------------
@@ -143,6 +148,32 @@ class FrazerReported:
     sale_date: Optional[str]
     values: dict                   # SNAPSHOT_MONEY field -> Decimal or None
     snapshots_seen: int
+    pay_schedule: Optional[str] = None      # Frazer's "Pay Schedule" text, as reported
+    days_past_due: Optional[int] = None
+
+
+@dataclass
+class BreakEven:
+    """
+    An ESTIMATE of when cash received covers the recorded costs. Never a recorded figure and never mixed into the
+    confirmed totals. status: "reached" | "estimated" | "not_reached" | "unknown".
+    """
+    status: str
+    reasons: list                           # why it is unknown (empty otherwise)
+    assumptions: list                       # what the estimate takes for granted, shown with it
+    recorded_costs: Optional[Decimal] = None
+    confirmed_receipts: Optional[Decimal] = None
+    remaining: Optional[Decimal] = None     # costs minus confirmed receipts, as of basis_date (never below zero)
+    basis_date: Optional[date] = None       # last date a payment export covers: the estimate counts from here
+    payment_amount: Optional[Decimal] = None
+    schedule: Optional[str] = None          # normalised key of SCHEDULE_DAYS
+    payments_needed: Optional[int] = None
+    estimated_date: Optional[date] = None
+    months_from_basis: Optional[Decimal] = None
+    months_remaining: Optional[Decimal] = None      # from the as-of date, never below zero
+    reached_on: Optional[date] = None               # status "reached": the date receipts first covered the costs
+    unpaid_balance: Optional[Decimal] = None
+    shortfall: Optional[Decimal] = None             # status "not_reached": what even the full unpaid balance cannot cover
 
 
 @dataclass
@@ -164,6 +195,7 @@ class UnitCashTrace:
     lifetime_payback: object       # Decimal (receipts minus recorded costs) or the string "unknown"
     payback_reasons: list[str]
     flags: list[Flag]
+    break_even: Optional[BreakEven] = None
 
 
 # --- helpers ------------------------------------------------------------------------------------------------------------
@@ -421,7 +453,9 @@ def _reported(db: Session, stock: str, as_of: date, flags: list[Flag]) -> Option
     f = r.fields_json or {}
     snap_date = up.declared_export_date or up.declared_coverage_end or (up.uploaded_at.date() if up.uploaded_at else None)
     return FrazerReported(up.upload_id or f"#{up.id}", snap_date, f.get("sale_date"),
-                          {k: _money(f.get(k)) for k in SNAPSHOT_MONEY}, len(snaps))
+                          {k: _money(f.get(k)) for k in SNAPSHOT_MONEY}, len(snaps),
+                          str(f["pay_schedule"]).strip() if f.get("pay_schedule") not in (None, "") else None,
+                          _whole(f.get("days_past_due")))
 
 
 def _vehicle_cost(db: Session, stock: str, as_of: date, costs: RecordedCosts, flags: list[Flag]) -> Optional[Decimal]:
@@ -465,6 +499,115 @@ def _payback_gaps(match, receipts, conflicts, reported, costs, as_of) -> list[st
     return gaps
 
 
+def _whole(v) -> Optional[int]:
+    try:
+        return int(Decimal(str(v).strip()))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _schedule_key(text) -> Optional[str]:
+    """Frazer's pay-schedule text -> a key of SCHEDULE_DAYS, or None when it is not clearly one of them."""
+    t = re.sub(r"[^a-z]", "", str(text or "").lower())
+    if t in ("weekly", "week", "everyweek"):
+        return "weekly"
+    if t in ("biweekly", "everytwoweeks", "every2weeks", "fortnightly", "everyotherweek"):
+        return "biweekly"
+    if t in ("semimonthly", "twicemonthly", "twiceamonth"):
+        return "semimonthly"
+    if t in ("monthly", "month", "everymonth"):
+        return "monthly"
+    return None
+
+
+def _reached_on(entries: list, costs_total: Decimal) -> Optional[date]:
+    running = ZERO
+    for e in sorted((e for e in entries if e.amount is not None and e.transaction_date is not None),
+                    key=lambda e: (e.transaction_date, str(e.sequential_id))):
+        running += e.amount
+        if running >= costs_total:
+            return e.transaction_date
+    return None
+
+
+def _break_even(match, receipts, conflicts, reported, costs, as_of) -> BreakEven:
+    """
+    When cash received should cover the recorded costs, estimated from the contract's own payment amount and schedule.
+    Needs: an exact full-VIN match (so the receipts are the unit's), entry-by-entry receipts, no conflicting entries and an
+    acquisition purchase. It does NOT need complete history (it is an estimate and says what it assumed). Unknown, with the
+    reasons, when anything it depends on is missing; never a guess.
+    """
+    reasons = []
+    if match.status != "exact":
+        reasons.append("No exact full-VIN match, so no receipt is a confirmed unit receipt.")
+    if receipts is None or receipts.total is None or receipts.coverage_end is None:
+        reasons.append("No payment history is available entry by entry" if receipts is None or receipts.coverage_end is None
+                       else "Some Frazer payment amounts are blank.")
+    if conflicts:
+        reasons.append("Some Frazer entries conflict between uploads and are left out.")
+    if not any(l.kind == "acquisition" for l in costs.lines):
+        reasons.append("No acquisition purchase is recorded, so the cost to recover is not known.")
+    if reasons:
+        return BreakEven("unknown", reasons, [])
+
+    total, received = costs.total, receipts.total
+    basis = receipts.coverage_end
+    remaining = max(ZERO, total - received)
+    assumptions = ["Cost to recover is the recorded purchase costs only, before labour (which is never recorded).",
+                   "Receipts are the traced Frazer payment entries for this vehicle, each counted once."]
+    blanks = sum(1 for l in costs.lines if l.shipping_cost is None or l.other_fees is None)
+    if blanks:
+        assumptions.append(f"{blanks} purchase{'s have' if blanks != 1 else ' has'} blank shipping or fees, counted as unknown "
+                           "(left out), so the true cost could be higher.")
+    sale = _date(reported.sale_date) if reported else None
+    if receipts.coverage_start and (sale is None or receipts.coverage_start > sale):
+        assumptions.append(f"Payments before {receipts.coverage_start.isoformat()} are not traced entry by entry. If any were "
+                           "made, break-even is sooner than shown.")
+    if basis < as_of:
+        assumptions.append(f"No payment export covers {basis.isoformat()} to {as_of.isoformat()}, so the count starts at "
+                           f"{basis.isoformat()}. Payments made since then would bring it closer.")
+    base = BreakEven("estimated", [], assumptions, recorded_costs=total, confirmed_receipts=received, remaining=remaining,
+                     basis_date=basis)
+
+    if remaining == 0:
+        base.status = "reached"
+        base.reached_on = _reached_on(receipts.entries, total)
+        base.months_remaining = ZERO
+        return base
+
+    amount = reported.values.get("payment_amount") if reported else None
+    sched = _schedule_key(reported.pay_schedule) if reported else None
+    why = []
+    if reported is None:
+        why.append("Frazer lists no contract snapshot for this vehicle, so its payment amount and schedule are not known.")
+    else:
+        if amount is None or amount <= 0:
+            why.append("The latest contract snapshot has no payment amount.")
+        if sched is None:
+            why.append("The latest contract snapshot has "
+                       + ("no pay schedule." if not reported.pay_schedule else f"a pay schedule the app does not recognise (\"{reported.pay_schedule}\")."))
+    if why:
+        base.status, base.reasons = "unknown", why
+        return base
+
+    needed = int((remaining / amount).to_integral_value(rounding=ROUND_CEILING))
+    days = SCHEDULE_DAYS[sched] * needed
+    est = basis + timedelta(days=int(days.to_integral_value(rounding=ROUND_HALF_UP)))
+    base.payment_amount, base.schedule, base.payments_needed, base.estimated_date = amount, sched, needed, est
+    base.months_from_basis = (days / DAYS_PER_MONTH).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    base.months_remaining = max(ZERO, (Decimal((est - as_of).days) / DAYS_PER_MONTH)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    assumptions.append(f"Every payment is made on time at the contract amount ({SCHEDULE_NAMES[sched]}). "
+                       + (f"Frazer reports {reported.days_past_due} days past due, so this is optimistic." if reported.days_past_due
+                          else "Late or missed payments push the date out."))
+    balance = reported.values.get("balance")
+    base.unpaid_balance = balance
+    if balance is not None and remaining > balance:
+        base.status, base.shortfall = "not_reached", remaining - balance
+        base.estimated_date = base.months_from_basis = base.months_remaining = None
+        base.assumptions.append("The unpaid balance is as Frazer reports it; interest and fees still to be charged are not counted.")
+    return base
+
+
 # --- entry point --------------------------------------------------------------------------------------------------------
 
 def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
@@ -502,4 +645,5 @@ def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
         unit_id=unit.unit_id or f"#{unit.id}", as_of=as_of, recorded_costs=costs, match=match,
         confirmed_receipts=confirmed, proposed_receipts=receipts, assessed_fees=fees, reported_by_frazer=reported,
         frazer_vehicle_cost=vehicle_cost, conflicts=conflicts, lifetime_payback=payback,
-        payback_reasons=reasons, flags=flags)
+        payback_reasons=reasons, flags=flags,
+        break_even=_break_even(match, receipts, conflicts, reported, costs, as_of))

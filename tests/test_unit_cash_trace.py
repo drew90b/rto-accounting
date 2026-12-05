@@ -283,7 +283,7 @@ VIN2 = "TSTEXACT000077777"            # invented; a second vehicle, stock 20001
 STOCK2 = "20001"
 
 
-def corolla(ctx, sale_date="2026-11-02", vin=VIN2, blank_fees=False):
+def corolla(ctx, sale_date="2026-11-02", vin=VIN2, blank_fees=False, contract_extra=None):
     """A unit with a full VIN, a Frazer contract sold on sale_date, and payments from Nov 2 to Nov 16."""
     u = make_unit(ctx, vin_serial=vin)
     fees = {} if blank_fees else {"shipping_cost": D("100.00"), "other_fees": D("20.00")}
@@ -292,6 +292,7 @@ def corolla(ctx, sale_date="2026-11-02", vin=VIN2, blank_fees=False):
     cb = upload(ctx, "FU-E01", "customer_balances", "2026-11-16T11:00:00")
     snap = contract("6000.00", "1200.00", "0.00", stock=STOCK2, vin=vin)
     snap["sale_date"] = sale_date
+    snap.update(contract_extra or {})        # e.g. payment_amount / pay_schedule for the break-even tests
     row(ctx, cb, "customer_balance", STOCK2, snap)
     vh = upload(ctx, "FU-E02", "vehicles", "2026-11-16T11:01:00")
     row(ctx, vh, "vehicle", STOCK2, vehicle(stock=STOCK2, vin=vin, cost="3100.00"))

@@ -2,6 +2,23 @@
 {% import "unit_cash_trace/_money.html" as m %}
 {% block title %}Cash trace {{ t.unit_id }}{% endblock %}
 {% block content %}
+<style>
+  /* Phone width: the wide tables were cut off at the right edge, hiding amounts. Stack each row into labelled lines. */
+  #break-even .be-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 10px 0; }
+  #break-even .be-n { display: block; font-size: 26px; font-weight: 700; line-height: 1.15; }
+  #break-even #be-date { white-space: nowrap; font-size: 22px; }
+  #break-even .be-l { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: #5a6a7a; }
+  @media (max-width: 700px) {
+    table.ut-stack, table.ut-stack tbody, table.ut-stack tfoot, table.ut-stack tr, table.ut-stack td, table.ut-stack th { display: block; width: 100%; box-sizing: border-box; }
+    table.ut-stack thead { display: none; }
+    table.ut-stack tr { padding: 8px 0; border-bottom: 1px solid #e2e6ea; }
+    table.ut-stack td { padding: 2px 0; text-align: left; border: 0; }
+    table.ut-stack td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: #5a6a7a; letter-spacing: .03em; }
+    table.ut-stack td:empty { display: none; }
+    table.ut-stack tfoot th { padding: 6px 0 0; text-align: left; }
+    .table-container { overflow-x: visible; }
+  }
+</style>
 <div class="page-header">
   <h1 class="page-title">Cash trace · {{ t.unit_id }}</h1>
   <div class="page-header-actions"><a href="/finance/unit-trace/" class="btn btn-secondary">All units</a></div>
@@ -34,6 +51,36 @@
   {% if t.payback_reasons %}<p class="form-hint">Why payback is unknown:</p><ul>{% for r in t.payback_reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
 </div>
 
+
+{# --- Break-even estimate: an estimate, kept apart from every recorded figure --- #}
+{% set be = t.break_even %}
+<div class="card" id="break-even">
+  <h2 class="card-title">Break-even <span class="badge badge-yellow">Estimate</span></h2>
+  <p class="form-hint">When cash received should cover the recorded purchase costs, before labour. Worked out from this vehicle's own contract payment and schedule. Not a recorded figure and never added to one.</p>
+  {% if be.status == 'unknown' %}
+  <p><span class="badge badge-gray">Unknown</span> It cannot be estimated yet:</p>
+  <ul id="be-reasons">{% for r in be.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+  {% elif be.status == 'reached' %}
+  <div class="be-grid">
+    <div><span class="be-n" id="be-status">Reached</span><span class="be-l">Traced receipts cover the costs{% if be.reached_on %} since {{ m.day(be.reached_on) }}{% endif %}</span></div>
+    <div><span class="be-n">{{ m.money(be.confirmed_receipts) }}</span><span class="be-l">Traced receipts</span></div>
+    <div><span class="be-n">{{ m.money(be.recorded_costs) }}</span><span class="be-l">Recorded costs</span></div>
+  </div>
+  {% elif be.status == 'not_reached' %}
+  <div class="alert alert-error" id="be-short"><strong>Not reached on this contract.</strong> {{ m.money(be.remaining) }} is still to recover, but Frazer's unpaid balance is {{ m.money(be.unpaid_balance) }}: even if every remaining payment is made, about {{ m.money(be.shortfall) }} of the costs would stay unrecovered.</div>
+  {% else %}
+  <div class="be-grid">
+    <div><span class="be-n" id="be-months">{{ be.months_remaining }}</span><span class="be-l">Months remaining (from {{ t.as_of.isoformat() }})</span></div>
+    <div><span class="be-n" id="be-date">{{ m.day(be.estimated_date) }}</span><span class="be-l">Estimated break-even date</span></div>
+    <div><span class="be-n" id="be-remaining">{{ m.money(be.remaining) }}</span><span class="be-l">Still to recover</span></div>
+  </div>
+  <p id="be-how">{{ m.money(be.recorded_costs) }} recorded costs − {{ m.money(be.confirmed_receipts) }} traced receipts (to {{ m.day(be.basis_date) }}) = {{ m.money(be.remaining) }}.
+    At {{ m.money(be.payment_amount) }} {{ {'weekly': 'a week', 'biweekly': 'every two weeks', 'semimonthly': 'twice a month', 'monthly': 'a month'}[be.schedule] }}
+    that is <strong>{{ be.payments_needed }} payment{{ 's' if be.payments_needed != 1 }}</strong>, about {{ be.months_from_basis }} months after {{ m.day(be.basis_date) }}.</p>
+  {% endif %}
+  {% if be.assumptions %}<p class="form-hint">What this assumes:</p><ul id="be-assumptions">{% for a in be.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+</div>
+
 {# --- Conflicts and missing history: shown before any figures so they are not missed --- #}
 <div class="card" id="gaps">
   <h2 class="card-title">Conflicts and missing history</h2>
@@ -61,13 +108,13 @@
   <h2 class="card-title">Recorded purchase costs</h2>
   <p class="form-hint">From purchases linked to this unit only. Not the purchases' copy transactions and not the unit's acquisition-cost field, which would count the same money twice. Blank shipping or fees are unknown, not zero.</p>
   <div class="table-container">
-    <table>
+    <table class="ut-stack">
       <thead><tr><th>Purchase</th><th>Date</th><th>Kind</th><th>Amount</th><th>Shipping</th><th>Other fees</th><th>Receipt</th></tr></thead>
       <tbody>
         {% for l in t.recorded_costs.lines %}
-        <tr><td>{{ l.purchase_id }}</td><td>{{ m.day(l.purchase_date) }}</td><td>{{ l.kind }}</td><td>{{ m.money(l.amount) }}</td>
-          <td>{{ m.money(l.shipping_cost) }}</td><td>{{ m.money(l.other_fees) }}</td>
-          <td>{% if l.receipt_attached %}<span class="badge badge-green">Yes</span>{% else %}<span class="badge badge-red">No</span>{% endif %}</td></tr>
+        <tr><td data-label="Purchase">{{ l.purchase_id }}</td><td data-label="Date">{{ m.day(l.purchase_date) }}</td><td data-label="Kind">{{ l.kind }}</td><td data-label="Amount">{{ m.money(l.amount) }}</td>
+          <td data-label="Shipping">{{ m.money(l.shipping_cost) }}</td><td data-label="Other fees">{{ m.money(l.other_fees) }}</td>
+          <td data-label="Receipt">{% if l.receipt_attached %}<span class="badge badge-green">Yes</span>{% else %}<span class="badge badge-red">No</span>{% endif %}</td></tr>
         {% else %}
         <tr><td colspan="7" class="empty-cell">No purchase is linked to this unit.</td></tr>
         {% endfor %}
@@ -114,20 +161,20 @@
   {% endif %}
   <p id="coverage">Payment exports cover <strong>{{ m.day(r.coverage_start) }}</strong> to <strong>{{ m.day(r.coverage_end) }}</strong>.</p>
   <div class="table-container">
-    <table>
+    <table class="ut-stack">
       <thead><tr><th>Sequential ID</th><th>Date</th><th>Description</th><th>Amount</th><th>Contract</th><th>Interest</th><th>Fees</th><th>Other</th><th>Seen in</th></tr></thead>
       <tbody>
         {% for e in r.entries %}
-        <tr><td>{{ e.sequential_id }}</td><td>{{ m.day(e.transaction_date) }}</td><td>{{ e.description }}</td><td>{{ m.money(e.amount) }}</td>
-          <td>{{ m.money(e.applied.contract) }}</td><td>{{ m.money(e.applied.interest) }}</td><td>{{ m.money(e.applied.fees) }}</td><td>{{ m.money(e.applied.other) }}</td>
-          <td>{{ e.uploads | join(', ') }}{% if e.uploads | length > 1 %} <span class="badge badge-blue">counted once</span>{% endif %}</td></tr>
+        <tr><td data-label="Sequential ID">{{ e.sequential_id }}</td><td data-label="Date">{{ m.day(e.transaction_date) }}</td><td data-label="Description">{{ e.description }}</td><td data-label="Amount">{{ m.money(e.amount) }}</td>
+          <td data-label="Contract">{{ m.money(e.applied.contract) }}</td><td data-label="Interest">{{ m.money(e.applied.interest) }}</td><td data-label="Fees">{{ m.money(e.applied.fees) }}</td><td data-label="Other">{{ m.money(e.applied.other) }}</td>
+          <td data-label="Seen in">{{ e.uploads | join(', ') }}{% if e.uploads | length > 1 %} <span class="badge badge-blue">counted once</span>{% endif %}</td></tr>
         {% else %}
         <tr><td colspan="9" class="empty-cell">No payment entries in the exports on file.</td></tr>
         {% endfor %}
       </tbody>
       <tfoot>
-        <tr><th colspan="3" style="text-align:left;">Traced receipts{{ ' (proposed)' if t.match.status == 'proposed' }}</th><td><strong id="receipts-total">{{ m.money(r.total) }}</strong></td>
-          <td>{{ m.money(r.applied.contract) }}</td><td>{{ m.money(r.applied.interest) }}</td><td>{{ m.money(r.applied.fees) }}</td><td>{{ m.money(r.applied.other) }}</td><td></td></tr>
+        <tr><th colspan="3" style="text-align:left;">Traced receipts{{ ' (proposed)' if t.match.status == 'proposed' }}</th><td data-label="Total"><strong id="receipts-total">{{ m.money(r.total) }}</strong></td>
+          <td data-label="Contract">{{ m.money(r.applied.contract) }}</td><td data-label="Interest">{{ m.money(r.applied.interest) }}</td><td data-label="Fees">{{ m.money(r.applied.fees) }}</td><td data-label="Other">{{ m.money(r.applied.other) }}</td><td></td></tr>
       </tfoot>
     </table>
   </div>
