@@ -194,3 +194,13 @@ def test_the_database_allows_one_place_and_refuses_the_rest(admin_client, db):
             with db.begin_nested():
                 _receipt(db, line, **bad)
     db.rollback()
+
+
+def test_the_in_hand_button_says_location_not_bin(employee_client, db):
+    """A part already in hand gets a confirm button on both pages; it now covers a bin or the vehicle."""
+    unit = mkunit(db)
+    buy(employee_client, unit, parts_track="1", parts_status="in_hand", part_quantity="2")
+    line = db.query(ShopOrderLine).one()
+    assert "Confirm quantity and location" in employee_client.get(f"/shop/vehicles/{unit.id}").text
+    assert "Confirm quantity and location" in employee_client.get(f"/purchases/{line.source_purchase_id}/edit").text
+    assert "quantity and bin" not in employee_client.get(f"/shop/vehicles/{unit.id}").text

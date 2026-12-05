@@ -43,7 +43,7 @@
   {% if line.source_purchase %}<p class="form-hint">From purchase {{ line.source_purchase.purchase_id }}</p>{% endif %}
 
   {% if v.outstanding %}
-  <a class="btn btn-primary shop-big" href="/shop/lines/{{ line.id }}/receive">{{ 'Confirm quantity and bin' if in_hand else 'Receive' }}</a>
+  <a class="btn btn-primary shop-big" href="/shop/lines/{{ line.id }}/receive">{{ 'Confirm quantity and location' if in_hand else 'Receive' }}</a>
   {% set unshipped = line.quantity_ordered - line.quantity_cancelled - v.shipped %}
   {% if unshipped > 0 and not in_hand %}
   <details class="shop-more">

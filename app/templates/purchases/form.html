@@ -64,7 +64,7 @@
     {% for name, n in parts_line.stored %}<div class="form-hint">{{ n }} in {{ name }}</div>{% endfor %}
   </div>
   <div class="page-header-actions" style="margin-top:10px; flex-wrap:wrap;">
-    {% if parts_line.outstanding %}<a class="btn btn-primary" href="/shop/lines/{{ pl.id }}/receive">{{ 'Confirm quantity and bin' if pl.fulfilment == 'in_hand' else 'Receive' }}</a>{% endif %}
+    {% if parts_line.outstanding %}<a class="btn btn-primary" href="/shop/lines/{{ pl.id }}/receive">{{ 'Confirm quantity and location' if pl.fulfilment == 'in_hand' else 'Receive' }}</a>{% endif %}
     <a class="btn btn-secondary" href="/shop/vehicles/{{ pl.unit_id }}#line-{{ pl.id }}">Open Parts for this vehicle</a>
   </div>
 </div>
