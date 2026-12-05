@@ -41,7 +41,7 @@
         <th>Stock # / Vehicle</th>
         <th>Vendor</th>
         <th>Amount</th>
-        <th>Acquisition Cost</th>
+        {% if request.state.user and request.state.user.is_admin %}<th>Unit acquisition cost</th>{% endif %}
         <th>Expense Category</th>
         <th>Purchaser</th>
         <th>Entered by</th>
@@ -65,7 +65,7 @@
         </td>
         <td>{{ p.vendor.name if p.vendor else '—' }}</td>
         <td><strong>${{ "%.2f" | format(p.amount | float) if p.amount else '0.00' }}</strong></td>
-        <td>{% if p.unit and p.unit.acquisition_cost %}${{ "%.2f" | format(p.unit.acquisition_cost | float) }}{% else %}—{% endif %}</td>
+        {% if request.state.user and request.state.user.is_admin %}<td>{% if p.unit and p.unit.acquisition_cost is not none %}${{ "%.2f" | format(p.unit.acquisition_cost | float) }}{% elif p.unit %}Unknown{% else %}—{% endif %}</td>{% endif %}
         <td style="max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px;" title="{{ p.category.value if p.category else '' }}">{{ p.category.value if p.category else '—' }}</td>
         <td>{{ p.purchaser }}</td>
         <td style="font-size:12px;">{{ entered_by(p) }}</td>

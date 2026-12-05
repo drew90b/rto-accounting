@@ -158,8 +158,8 @@ def export_purchases(db: Session = Depends(get_db)):
             p.purchaser,
             p.vendor.name if p.vendor else "",
             float(p.amount) if p.amount else 0,
-            float(p.shipping_cost) if p.shipping_cost else "",
-            float(p.other_fees) if p.other_fees else "",
+            float(p.shipping_cost) if p.shipping_cost is not None else "",
+            float(p.other_fees) if p.other_fees is not None else "",
             p.category.value if p.category else "",
             p.site_location or "",
             p.stock_number or "",
@@ -261,8 +261,9 @@ async def create_purchase(
             # Who entered it is the signed-in user, never a form field.
             entered_by=user.display_name,
             entered_by_user_id=user.id,
-            shipping_cost=_d(shipping_cost) or Decimal("0"),
-            other_fees=_d(other_fees) or Decimal("0"),
+            # Blank is unknown and stays unknown; an explicit 0.00 is a real zero (audit Carbon F2). Never inferred.
+            shipping_cost=_d(shipping_cost),
+            other_fees=_d(other_fees),
             vin=vin,
             year=_parse_int(year),
             make=make,

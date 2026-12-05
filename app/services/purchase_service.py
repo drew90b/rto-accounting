@@ -181,8 +181,8 @@ def record_purchase(
     mileage: Optional[int] = None,
     description: str = "",
     entered_by: str = "",
-    shipping_cost: Decimal = Decimal("0"),
-    other_fees: Decimal = Decimal("0"),
+    shipping_cost: Optional[Decimal] = None,       # None = not entered (unknown); Decimal("0") = an explicit zero
+    other_fees: Optional[Decimal] = None,
     vin: str = "",
     year: Optional[int] = None,
     make: str = "",
@@ -197,7 +197,7 @@ def record_purchase(
     created_unit = False
     if is_vehicle_purchase(category):
         unit = resolve_vehicle_unit(stock_number, vin, db)
-        acquisition_cost = amount + shipping_cost + other_fees
+        acquisition_cost = amount + (shipping_cost or Decimal("0")) + (other_fees or Decimal("0"))
         unit_is_new = unit is None
         if unit is None:
             unit = Unit(
@@ -226,8 +226,8 @@ def record_purchase(
         purchaser=purchaser,
         vendor_id=vendor.id,
         amount=amount,
-        shipping_cost=shipping_cost or None,
-        other_fees=other_fees or None,
+        shipping_cost=shipping_cost,
+        other_fees=other_fees,
         category=category,
         site_location=site_location or None,
         stock_number=stock_number or None,
