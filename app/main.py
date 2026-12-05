@@ -106,6 +106,7 @@ def dashboard(request: Request, db: Session = Depends(get_db), user: User = Depe
         cash_collected_this_month,
         delinquent_balance_total,
         inventory_investment,
+        units_without_cost,
     )
 
     # Active exceptions = open + in_review (both require attention)
@@ -119,6 +120,7 @@ def dashboard(request: Request, db: Session = Depends(get_db), user: User = Depe
         "cash_this_month": cash_collected_this_month(db),
         "delinquent_total": delinquent_balance_total(db),
         "inventory_investment": inventory_investment(db),
+        "units_without_cost": units_without_cost(db),
         "active_exceptions": active_exception_count,
     }
 

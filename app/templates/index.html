@@ -12,7 +12,8 @@
   <div class="stat-card">
     <div class="stat-label">Cash Collected</div>
     <div class="stat-value money">${{ "{:,.2f}".format(metrics.cash_this_month | float) }}</div>
-    <div class="stat-meta">Current calendar month</div>
+    <div class="stat-meta">Payments recorded in this app, current calendar month. Frazer collections are not included;
+      see Monthly Review and Unit Cash Trace for Frazer figures.</div>
   </div>
 
   <div class="stat-card">
@@ -20,13 +21,16 @@
     <div class="stat-value money {% if metrics.delinquent_total > 0 %}warning{% endif %}">
       ${{ "{:,.2f}".format(metrics.delinquent_total | float) }}
     </div>
-    <div class="stat-meta">Active late / delinquent / default accounts</div>
+    <div class="stat-meta">Delinquent balance in app lease records (active late / delinquent / default). Frazer contracts
+      are not included.</div>
   </div>
 
   <div class="stat-card">
     <div class="stat-label">Inventory Investment</div>
     <div class="stat-value money">${{ "{:,.2f}".format(metrics.inventory_investment | float) }}</div>
-    <div class="stat-meta">Acquisition cost — unsold units</div>
+    <div class="stat-meta">Recorded acquisition cost of units not marked sold or closed, by statuses as recorded in this app
+      (a unit sold in Frazer is counted until its status is changed here).
+      {% if metrics.units_without_cost %}<br><strong>{{ metrics.units_without_cost }} unit{{ 's have' if metrics.units_without_cost != 1 else ' has' }} no acquisition cost recorded and {{ 'are' if metrics.units_without_cost != 1 else 'is' }} not included.</strong>{% endif %}</div>
   </div>
 
   <div class="stat-card">

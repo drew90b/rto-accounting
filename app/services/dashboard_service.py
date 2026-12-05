@@ -73,6 +73,18 @@ def delinquent_balance_total(db: Session) -> Decimal:
     return max(total, Decimal("0.00"))
 
 
+_NOT_IN_PORTFOLIO = ("sold", "closed", "returned_special_review")
+
+
+def units_without_cost(db: Session) -> int:
+    """Units counted by inventory_investment's status rule that have no acquisition cost: left out of that figure, not $0."""
+    from app.models.unit import Unit
+    from app.models.enums import UnitStatus
+
+    excluded = [UnitStatus(s) for s in _NOT_IN_PORTFOLIO]
+    return db.query(Unit).filter(Unit.status.notin_(excluded), Unit.acquisition_cost.is_(None)).count()
+
+
 def inventory_investment(db: Session) -> Decimal:
     """
     Sum of acquisition_cost for units that are still in the active portfolio
