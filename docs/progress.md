@@ -18,6 +18,13 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-05 — Guided Monthly Preparation, Slice 1a (branch `feature/guided-prep-1a`; not merged, not deployed)
+
+- **What:** a guided preparation card at the top of Monthly Review (four plain-language steps, one next action, "Not reconciled · Not closed"), explicit preparation policies, three outcomes for missing-record issues, supplied export dates for undated snapshots, a preparation sign-off, a 7-tab CPA workbook, and a month filter on the purchase review queue. Details in `docs/monthly_review.md`, "Guided preparation".
+- **Owner decisions (2026-12-05):** PD-01 single-owner sign-off only when explicitly configured, recording the reviewer and that independent review was not performed; PD-02 one administrator may record Square or the floor-plan statement as not required, with a reason and an evidence reference where one exists; PD-03 missing-record issues end as Evidence received, Not required, or Missing — disclosed to CPA, and a disclosed gap stays visible in the app and the workbook.
+- **Migration `mp01`:** two new insert-only tables, `preparation_policy_settings` and `review_export_dates`. No existing table or row changes. Downgrade refuses while either holds rows.
+- **Tests:** 17 new (15 in `tests/test_guided_preparation.py`, 2 in `tests/test_monthly_review.py`); 7 existing Monthly Review tests changed, 4 for PD-03 (the old guarantees kept for issues PD-03 does not cover) and 3 for the new layout. Full suite 791 passed, 7 skipped.
+
 ### 2026-12-05 — Receiving option "Inside the intended vehicle" (branch `feature/shop-receive-in-vehicle`; not merged, not deployed)
 
 - **What:** the receive form's storage place now offers **Inside the intended vehicle**, named with the vehicle's unit number and description, next to the shelves and bins (REQ-SO-24). It uses the part line's existing vehicle link, so nothing else is chosen or stored, and it is refused for a line with no linked vehicle. Receiving into a shelf or bin is unchanged. With the new option, receiving works even before any bin has been set up.

@@ -13,7 +13,7 @@ Two record types appear:
 """
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -112,19 +112,49 @@ def _transaction_flags(t: Transaction) -> list:
     return flags
 
 
+def _month_period(raw):
+    """'YYYY-MM' -> (first day, last day, label); None when not given. Raises ValueError on anything else."""
+    import calendar
+    from datetime import date
+    if not raw:
+        return None
+    try:
+        y, m = (int(x) for x in raw.split("-"))
+        first = date(y, m, 1)
+    except (ValueError, TypeError):
+        raise ValueError("The month must look like 2026-11.")
+    return first, date(y, m, calendar.monthrange(y, m)[1]), first.strftime("%b %Y")
+
+
+def _back_to_queue(show: str = "", month: str = "") -> str:
+    from urllib.parse import urlencode
+    q = {k: v for k, v in (("show", show), ("month", month)) if v}
+    q["msg"] = "Marked reviewed"
+    return "/review/?" + urlencode(q)
+
+
 @router.get("/", response_class=HTMLResponse)
-def review_queue(request: Request, db: Session = Depends(get_db), show: str = "all"):
+def review_queue(request: Request, db: Session = Depends(get_db), show: str = "all", month: str = ""):
     status = ReviewStatus.reviewed if show == "reviewed" else ReviewStatus.pending
+    try:
+        period = _month_period(month)
+    except ValueError as e:
+        return HTMLResponse(f"<p>{e} <a href='/review/'>Back to the review queue</a></p>", status_code=400)
+
+    def in_month(d):
+        return period is None or (d is not None and period[0] <= d <= period[1])
 
     items = []
 
     if show in ("all", "purchases", "reviewed"):
         for p in db.query(Purchase).filter(Purchase.review_status == status).all():
-            items.append({"kind": "purchase", "record": p, "date": p.purchase_date, "flags": _purchase_flags(p)})
+            if in_month(p.purchase_date):
+                items.append({"kind": "purchase", "record": p, "date": p.purchase_date, "flags": _purchase_flags(p)})
 
     if show in ("all", "expenses", "reviewed"):
         for t in _unit_linked_transactions(db, status):
-            items.append({"kind": "transaction", "record": t, "date": t.transaction_date, "flags": _transaction_flags(t)})
+            if in_month(t.transaction_date):
+                items.append({"kind": "transaction", "record": t, "date": t.transaction_date, "flags": _transaction_flags(t)})
 
     # Flagged items first, then newest first.
     items.sort(key=lambda i: (0 if i["flags"] else 1, -(i["date"].toordinal() if i["date"] else 0)))
@@ -134,6 +164,8 @@ def review_queue(request: Request, db: Session = Depends(get_db), show: str = "a
         "items": items,
         "show": show,
         "pending_count": _pending_count(db),
+        "month": month if period else "",
+        "month_label": period[2] if period else "",
     })
 
 
@@ -145,17 +177,18 @@ def review_count(db: Session = Depends(get_db)):
 @router.post("/purchases/{purchase_id}/reviewed")
 def mark_purchase_reviewed(
     purchase_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin),
+    show: str = Form(""), month: str = Form(""),
 ):
     purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
     if purchase and mark_reviewed(purchase, user, db):
         db.commit()
-    return RedirectResponse(url="/review/?msg=Marked+reviewed", status_code=303)
+    return RedirectResponse(url=_back_to_queue(show, month), status_code=303)
 
 
 @router.post("/transactions/{transaction_id}/reviewed")
-def mark_transaction_reviewed(transaction_id: int, db: Session = Depends(get_db)):
+def mark_transaction_reviewed(transaction_id: int, db: Session = Depends(get_db), show: str = Form(""), month: str = Form("")):
     t = db.query(Transaction).filter(Transaction.id == transaction_id).first()
     if t:
         t.review_status = ReviewStatus.reviewed
         db.commit()
-    return RedirectResponse(url="/review/?msg=Marked+reviewed", status_code=303)
+    return RedirectResponse(url=_back_to_queue(show, month), status_code=303)

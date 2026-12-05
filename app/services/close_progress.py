@@ -275,7 +275,13 @@ def _item(step, c, ctx, results_so_far):
     elif kind == "signoff":
         mark = ctx["marks"].get((step["key"], c["mark"]))
         prep_ok = all(x["met"] for x in results_so_far if x["track"] == "prep" and x["kind"] != "signoff")
-        if c["mark"] == "confirm":
+        if c["mark"] == "review" and ctx.get("single_owner"):   # PD-01: one administrator; no independent review
+            r["met"] = mark is not None
+            r["actionable"] = mark is None and prep_ok
+            r["label"] = c["label"].replace("Drew reviews", "Owner reviews") + " (single owner: no independent review)"
+            if mark is None and not prep_ok:
+                r["why"] = "After the records are in place."
+        elif c["mark"] == "confirm":
             r["met"] = mark is not None
             r["actionable"] = mark is None and prep_ok
             if mark is None and not prep_ok:
@@ -319,6 +325,8 @@ def evaluate(ctx: dict) -> dict:
         na = na_state(s["key"], ctx["marks"], ctx["payroll_done"])
         results = []
         for c in s["criteria"]:
+            if ctx.get("single_owner") and c["kind"] == "signoff" and c["mark"] == "confirm":
+                continue                                       # single-owner policy: there is no separate confirmation
             results.append(_item(s, c, ctx, results))
         prep = [r for r in results if r["track"] == "prep"]
         ready = [r for r in results if r["track"] == "ready"]

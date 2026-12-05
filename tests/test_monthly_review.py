@@ -243,7 +243,9 @@ def test_future_months_get_no_automatic_issues(client, db):
     assert issues(db, month=date(2027, 3, 1)) == []
 
 
-def test_a_cleared_condition_is_flagged_not_resolved_and_a_returning_one_reopens(client, db, today):
+def test_a_cleared_missing_record_closes_with_its_outcome_and_a_returning_one_reopens(client, db, today):
+    """PD-03 (2026-12-05): a missing-record issue is never resolved by hand; when the record arrives the app closes it as
+    'Evidence received'. If the condition comes back, it reopens."""
     admin = user(db, "testadmin")
     page(client)
     period = rp.period_for(NOV)
@@ -256,25 +258,42 @@ def test_a_cleared_condition_is_flagged_not_resolved_and_a_returning_one_reopens
         svc.sync_auto_issues(db, period, today["d"])
         db.expire_all()
         i = issue_by_key(db, key)
-        assert i.auto_active is False and i.status == "in_progress"                  # flagged, still a person's to resolve
-        assert i.events[-1].event_type == "cleared"
-        svc.update_issue(db, i, admin, status="resolved", note="Confirmed outside the app")
+        assert i.auto_active is False and i.status == "resolved"
+        assert i.events[-1].event_type == "outcome" and i.events[-1].to_value == "Evidence received"
+        assert svc.issue_outcome(i) == "Evidence received"
         svc._candidates = original
         svc.sync_auto_issues(db, period, today["d"])
         db.expire_all()
         i = issue_by_key(db, key)
         assert i.auto_active is True and i.status == "open" and i.events[-1].event_type == "returned"
+        assert svc.issue_outcome(i) is None
     finally:
         svc._candidates = original
 
 
-def test_the_clearing_condition_shows_on_the_page_without_resolving(client, db):
+def test_other_cleared_conditions_are_still_flagged_not_resolved(client, db, today):
+    upload(client, pay_csv([pay(1), late_fee(**{"Sequential ID": "2"})]), "frazer-payments-2026-11-01-through-2026-11-08.csv")
+    page(client)
+    period = rp.period_for(NOV)
+    key = "mapping:class:fee_assessment"
+    original = svc._candidates
+    try:
+        svc._candidates = lambda *a, **k: [c for c in original(*a, **k) if c["key"] != key]
+        svc.sync_auto_issues(db, period, today["d"])
+        db.expire_all()
+        i = issue_by_key(db, key)
+        assert i.auto_active is False and i.status == "open" and i.events[-1].event_type == "cleared"
+    finally:
+        svc._candidates = original
+
+
+def test_recording_the_record_closes_its_issue_as_evidence_received_on_the_page(client, db):
     page(client)
     post(client, "/records", month="2026-11", source_key="payroll_weekly", status="received", pay_date="2026-11-06", where_kept="Locked drawer")
     t = page(client)
     i = issue_by_key(db, "payroll:2026-11-06")
-    assert i.status == "open" and i.auto_active is False
-    assert "condition no longer detected" in t
+    assert i.status == "resolved" and i.auto_active is False
+    assert "Evidence received" in t
 
 
 # ---- manual issues, ownership, history (AC-MR-10, 11, 13) -------------------
@@ -300,36 +319,54 @@ def test_issue_lifecycle_records_every_change_with_user_and_time(client, db):
     assert "In progress" in t
 
 
-def test_resolving_needs_a_note_and_changes_nothing_else(client, db):
+def test_a_missing_record_issue_cannot_be_resolved_by_hand_and_nothing_changes(client, db):
     page(client)
     i = issue_by_key(db, "source:square")
+    before = {t.name: db.execute(sqltext(f"select count(*) from {t.name}")).scalar() for t in Base.metadata.sorted_tables}
+    r = post(client, f"/issues/{i.id}/update", month="2026-11", status="resolved", note="Square is not used for November sales")
+    assert r.status_code == 400 and "not resolved by hand" in txt(r.text)
+    db.expire_all()
+    assert db.get(ReviewIssue, i.id).status == "open"
+    after = {t.name: db.execute(sqltext(f"select count(*) from {t.name}")).scalar() for t in Base.metadata.sorted_tables}
+    assert before == after
+    row = next(r for r in svc.build_review(db, NOV, date(2026, 11, 9), sync=False)["records"] if r["key"] == "square")
+    assert row["status"] == "missing"
+    # the issue's status list offers disclosure, not a generic Resolved
+    html = client.get(f"{BASE}/?month=2026-11").text
+    block = html[html.index(f'id="issue-{i.issue_id}"'):]
+    block = block[block.index('name="status"'):]
+    block = block[:block.index("</select>")]
+    assert "Missing — disclosed to CPA" in block and '<option value="resolved"' not in block
+
+
+def test_resolving_a_manual_issue_needs_a_note_and_changes_nothing_else(client, db):
+    post(client, "/issues", month="2026-11", title="Ask Steve about the Nov 3 deposit", category="other")
+    i = issues(db, month=NOV, kind="manual")[0]
     before = {t.name: db.execute(sqltext(f"select count(*) from {t.name}")).scalar() for t in Base.metadata.sorted_tables
               if not t.name.startswith("review_")}
     steps_before = [(s["key"], s["status"]) for s in svc.build_review(db, NOV, date(2026, 11, 9), sync=False)["close"]["steps"]]
     r = post(client, f"/issues/{i.id}/update", month="2026-11", status="resolved")
     assert r.status_code == 400 and "needs a note" in txt(r.text)
-    db.expire_all()
-    assert db.get(ReviewIssue, i.id).status == "open"
-    r = post(client, f"/issues/{i.id}/update", month="2026-11", status="resolved", note="Square is not used for November sales")
+    r = post(client, f"/issues/{i.id}/update", month="2026-11", status="resolved", note="Steve confirmed it was a transfer")
     assert r.status_code == 303
     db.expire_all()
     assert db.get(ReviewIssue, i.id).status == "resolved"
     after = {t.name: db.execute(sqltext(f"select count(*) from {t.name}")).scalar() for t in Base.metadata.sorted_tables
              if not t.name.startswith("review_")}
-    assert before == after                                                            # no source record touched
-    # the record is still missing and the close step is unchanged
+    assert before == after
     steps_after = [(s["key"], s["status"]) for s in svc.build_review(db, NOV, date(2026, 11, 9), sync=False)["close"]["steps"]]
     assert steps_before == steps_after
-    row = next(r for r in svc.build_review(db, NOV, date(2026, 11, 9), sync=False)["records"] if r["key"] == "square")
-    assert row["status"] == "missing"
+    assert post(client, f"/issues/{i.id}/update", month="2026-11", status="disclosed", note="Not a missing record at all").status_code == 400
 
 
 def test_reopening_needs_a_note_too(client, db):
-    page(client)
-    i = issue_by_key(db, "source:square")
-    post(client, f"/issues/{i.id}/update", month="2026-11", status="resolved", note="done")
+    post(client, "/issues", month="2026-11", title="Ask Steve about the Nov 3 deposit", category="other")
+    i = issues(db, month=NOV, kind="manual")[0]
+    assert post(client, f"/issues/{i.id}/update", month="2026-11", status="resolved", note="done").status_code == 303
     assert post(client, f"/issues/{i.id}/update", month="2026-11", status="open").status_code == 400
     assert post(client, f"/issues/{i.id}/update", month="2026-11", status="open", note="Still missing").status_code == 303
+    db.expire_all()
+    assert db.get(ReviewIssue, i.id).status == "open"
 
 
 def test_a_duplicate_open_title_is_refused_with_a_link_but_allowed_after_resolving(client, db):
@@ -796,7 +833,9 @@ def test_the_page_uses_the_chicago_date_not_the_server_utc_date(client, monkeypa
     monkeypatch.undo()
     real = bc.chicago_today
     monkeypatch.setattr(bc, "chicago_today", lambda now=None: real(datetime(2026, 12, 1, 5, 30, tzinfo=timezone.utc)))
-    assert "WD0" in page(client)[:700]
+    t = page(client)
+    detail = t[t.index("Close workday, progress and close steps"):]
+    assert "WD0" in detail[:900]
 
 
 # ---- closing schedule (AC-MR schedule cases) -------------------------------
@@ -845,7 +884,8 @@ def test_the_next_scheduled_activity_is_overdue_aware(client, db, today):
     ind = svc.build_review(db, NOV, today["d"], sync=False)["indicator"]
     assert ind["next_activity"]["overdue"] and ind["next_activity"]["date"] == date(2026, 11, 30)
     t = page(client)
-    assert "Next scheduled:" in t[:2500] and "Overdue" in t[:2500]
+    detail = t[t.index("Close workday, progress and close steps"):]
+    assert "Next scheduled:" in detail[:2500] and "Overdue" in detail[:2500]
 
 
 def test_schedule_dates_cross_the_year_boundary(client):
@@ -948,7 +988,7 @@ def test_the_overview_is_compact_sections_are_collapsed_but_nothing_is_lost(clie
     upload(client, pay_csv([pay(1), late_fee(**{"Sequential ID": "2"})]), "frazer-payments-2026-11-01-through-2026-11-08.csv")
     html = client.get(f"{BASE}/?month=2026-11").text
     secs = sections(html)
-    assert [s for s, _ in secs] == ["status", "records", "attention", "figures", "reconciliation", "owner-review"]
+    assert [s for s, _ in secs] == ["close-detail", "status", "records", "attention", "figures", "reconciliation", "owner-review"]
     assert not any(o for _, o in secs)                                                        # all collapsed by default
     t = txt(html)
     top = t[: t.index("1 · Month status")]
@@ -959,7 +999,7 @@ def test_the_overview_is_compact_sections_are_collapsed_but_nothing_is_lost(clie
         assert line in t[t.index("1 · Month status"):], line
     for detail in ("Frazer vehicle list", "Money-received entries", "CL-1", "Add an issue or follow-up action", "Save note"):     # collapsed, not removed
         assert detail in t, detail
-    assert len(head) < 3600                                                                   # the first screens stay short
+    assert len(t[: t.index("Close workday, progress and close steps")]) < 9000                # guide: one step open, the rest collapsed
     opened = sections(client.get(f"{BASE}/?month=2026-11&all=1").text)
     assert opened and all(o for _, o in opened)
 

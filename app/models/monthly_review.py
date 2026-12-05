@@ -172,13 +172,45 @@ class ReviewEntryDecision(Base):
     __table_args__ = (CheckConstraint("choice in ('keep', 'exclude')", name="ck_review_entry_decision_choice"),)
 
 
+class PreparationPolicySetting(Base):
+    """An owner's explicit answer to a preparation policy question (PD-01, PD-02). Append-only: the latest row per key is the policy in
+    force, every earlier row stays as history. With no row the conservative rule applies (two people). Never derived from how many
+    administrators exist."""
+    __tablename__ = "preparation_policy_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    policy_key = Column(String(40), nullable=False, index=True)     # signoff_mode | not_required_mode
+    value = Column(String(40), nullable=False)                      # signoff_mode: two_person | single_owner; not_required_mode: two_admin | single_admin
+    reason = Column(Text, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class ReviewExportDate(Base):
+    """An export date a person supplied for a Frazer snapshot upload that carries none, or their statement that it is Unknown. The upload
+    itself is never changed. Latest row per upload wins; earlier rows stay as history."""
+    __tablename__ = "review_export_dates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    upload_id = Column(Integer, ForeignKey("frazer_uploads.id"), nullable=False, index=True)
+    export_date = Column(Date, nullable=True)                       # null = stated as Unknown
+    basis = Column(Text, nullable=False)                            # how the person knows (or why it is unknown)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
 class ImmutableReviewRecordError(RuntimeError):
     pass
 
 
 _FIXED_ISSUE_COLUMNS = {"month", "kind", "auto_key", "category", "checklist_ref", "restricted", "title", "description",
                         "links_json", "created_by_user_id", "created_at"}
-_INSERT_ONLY = (ReviewIssueEvent, ReviewNote, ReviewSourceRecord, ReviewStepMark, ReviewIssueFile, ReviewEntryDecision)
+_INSERT_ONLY = (ReviewIssueEvent, ReviewNote, ReviewSourceRecord, ReviewStepMark, ReviewIssueFile, ReviewEntryDecision,
+                PreparationPolicySetting, ReviewExportDate)
 
 
 def _refuse_delete(mapper, connection, target):
