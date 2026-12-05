@@ -133,6 +133,7 @@ class Receipts:
     applied: dict                  # contract / interest / fees / other -> Decimal or None
     coverage_start: Optional[date]
     coverage_end: Optional[date]
+    intervals: list = field(default_factory=list)      # (start, end) of each payments export; may have holes
 
 
 @dataclass
@@ -335,10 +336,18 @@ def _exact_match(db: Session, unit: Unit, vin: str, vins: dict, flags: list[Flag
 
 def _match(db: Session, unit: Unit, as_of: date, flags: list[Flag]) -> FrazerMatch:
     vins = _frazer_vins(db, as_of)
-    for stock, vs in vins.items():
-        if len(vs) > 1:
+    found: list[Flag] = []
+    match = _find_match(db, unit, vins, found)
+    # A Frazer stock listed with more than one VIN is reported only on the units it could concern: the matched stock and the
+    # candidates considered for this unit. Another unit's conflict is not this unit's warning (audit Carbon F1 / Opus F-19).
+    for stock in sorted({s for s in [match.stock, *match.candidates] if s}):
+        if len(vins.get(stock, ())) > 1:
             flags.append(Flag("frazer_vin_conflict", f"Frazer stock {stock} is listed with more than one VIN."))
+    flags.extend(found)
+    return match
 
+
+def _find_match(db: Session, unit: Unit, vins: dict, flags: list[Flag]) -> FrazerMatch:
     vin = _vin(unit.vin_serial)
     if vin:
         return _exact_match(db, unit, vin, vins, flags)
@@ -397,11 +406,9 @@ def _entries(db: Session, stock: str, as_of: date, flags: list[Flag]):
     """Frazer payment-file entries for one stock: once per Sequential ID; conflicting versions set apart."""
     by_id = defaultdict(list)
     no_id = 0
-    payment_uploads = []
     for r, up in _rows(db, "payment_entry", as_of):
         if not _uploaded_by(up, as_of):
             continue
-        payment_uploads.append(up)
         if str((r.fields_json or {}).get("stock")) != stock:
             continue
         if _date((r.fields_json or {}).get("transaction_date")) and _date(r.fields_json["transaction_date"]) > as_of:
@@ -430,17 +437,52 @@ def _entries(db: Session, stock: str, as_of: date, flags: list[Flag]):
     if repeated:
         flags.append(Flag("repeated_entries", f"{repeated} repeated copy(ies) of Frazer entries across uploads "
                                               "were counted once by Sequential ID."))
-    starts = [u.observed_coverage_start or u.declared_coverage_start for u in payment_uploads]
-    ends = [u.observed_coverage_end or u.declared_coverage_end for u in payment_uploads]
-    start = min((d for d in starts if d), default=None)
-    end = max((d for d in ends if d), default=None)
-    return entries, conflicts, start, end
+    intervals = _payment_coverage(db, as_of)
+    start = min((s for s, _ in intervals), default=None)
+    end = max((e for _, e in intervals), default=None)
+    return entries, conflicts, start, end, intervals
 
 
-def _receipts(entries: list[Entry], start, end) -> Receipts:
+def _payment_coverage(db: Session, as_of: date) -> list:
+    """
+    The date range each payments export covers, for every parsed payments upload made by as_of, including one with no rows
+    (an export of a quiet week still covers it). A payments export covers every customer, so this is file-level coverage.
+    The declared range (typed, or read from the filename) is used first; only when an upload has none is the range of its
+    rows used. The rows' range must not shorten a declared range: a week whose last days had no payments is still covered
+    (audit Carbon F1).
+    """
+    out = []
+    for up in db.query(FrazerUpload).filter(FrazerUpload.export_type == "payments", FrazerUpload.status == "parsed").all():
+        if not _uploaded_by(up, as_of):
+            continue
+        if up.declared_coverage_start and up.declared_coverage_end:
+            out.append((up.declared_coverage_start, up.declared_coverage_end))
+        elif up.observed_coverage_start and up.observed_coverage_end:
+            out.append((up.observed_coverage_start, up.observed_coverage_end))
+    return sorted(out)
+
+
+def _holes(start: date, end: date, intervals) -> list:
+    """Date runs between start and end (inclusive) that no interval covers -> [(first, last), ...]."""
+    holes, run, d = [], None, start
+    while d <= end:
+        if any(s <= d <= e for s, e in intervals):
+            if run:
+                holes.append(run)
+                run = None
+        else:
+            run = (run[0], d) if run else (d, d)
+        d += timedelta(days=1)
+    if run:
+        holes.append(run)
+    return holes
+
+
+def _receipts(entries: list[Entry], start, end, intervals=()) -> Receipts:
     pay = [e for e in entries if e.entry_class == fp.PAYMENT]
     keys = ("contract", "interest", "fees", "other")
-    return Receipts(pay, _sum(e.amount for e in pay), {k: _sum(e.applied.get(k) for e in pay) for k in keys}, start, end)
+    return Receipts(pay, _sum(e.amount for e in pay), {k: _sum(e.applied.get(k) for e in pay) for k in keys}, start, end,
+                    list(intervals))
 
 
 def _reported(db: Session, stock: str, as_of: date, flags: list[Flag]) -> Optional[FrazerReported]:
@@ -471,6 +513,10 @@ def _vehicle_cost(db: Session, stock: str, as_of: date, costs: RecordedCosts, fl
     return cost
 
 
+def _is_down_payment(e: Entry) -> bool:
+    return " ".join((e.description or "").lower().split()) == "down payment"
+
+
 def _payback_gaps(match, receipts, conflicts, reported, costs, as_of) -> list[str]:
     """Why lifetime payback cannot be given. Empty means the history is complete."""
     gaps = []
@@ -488,6 +534,19 @@ def _payback_gaps(match, receipts, conflicts, reported, costs, as_of) -> list[st
         if receipts.coverage_end is None or receipts.coverage_end < as_of:
             gaps.append(f"No payment export covers {receipts.coverage_end.isoformat() if receipts.coverage_end else 'the period'}"
                         f" to {as_of.isoformat()}.")
+        # Between the first and last export, every day must be covered by some export; a missing week is a gap, not a
+        # quiet week (audit Carbon F1).
+        if receipts.coverage_end is not None and receipts.intervals:
+            lo = max(receipts.coverage_start, sale) if sale else receipts.coverage_start
+            for a, b in _holes(lo, min(receipts.coverage_end, as_of), receipts.intervals):
+                gaps.append(f"No payment export covers {a.isoformat()} to {b.isoformat()}; payments in those days are not "
+                            "available entry by entry.")
+        # A down payment Frazer reports must appear in the payment history as Frazer's own "Down Payment" entry before the
+        # history counts as complete. It is never assumed paid, unpaid, or included in a cumulative figure (DEC-37).
+        dp = reported.values.get("down_payment") if reported else None
+        if dp is not None and dp > 0 and not any(_is_down_payment(e) for e in receipts.entries):
+            gaps.append(f"Frazer reports a down payment of {dp:,.2f}, but no Down Payment entry is in the payment history; "
+                        "it is not assumed paid or unpaid (DEC-37).")
     if receipts is not None and receipts.total is None:
         gaps.append("Some Frazer payment amounts are blank.")
     if conflicts:
@@ -614,8 +673,8 @@ def trace_unit(db: Session, unit_pk: int, as_of: date) -> UnitCashTrace:
     receipts = fees = reported = vehicle_cost = None
     conflicts: list[Conflict] = []
     if match.status in ("exact", "proposed"):
-        entries, conflicts, start, end = _entries(db, match.stock, as_of, flags)
-        receipts = _receipts(entries, start, end)
+        entries, conflicts, start, end, intervals = _entries(db, match.stock, as_of, flags)
+        receipts = _receipts(entries, start, end, intervals)
         fee_entries = [e for e in entries if e.entry_class == fp.FEE]
         fees = AssessedFees(fee_entries, _sum(e.amount for e in fee_entries))
         other = [e for e in entries if e.entry_class not in (fp.PAYMENT, fp.FEE)]

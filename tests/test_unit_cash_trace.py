@@ -292,12 +292,15 @@ def corolla(ctx, sale_date="2026-11-02", vin=VIN2, blank_fees=False, contract_ex
     cb = upload(ctx, "FU-E01", "customer_balances", "2026-11-16T11:00:00")
     snap = contract("6000.00", "1200.00", "0.00", stock=STOCK2, vin=vin)
     snap["sale_date"] = sale_date
+    snap["down_payment"] = "1000.00"         # taken on the sale day; it is entry 5001 below, Frazer's own "Down Payment" line
     snap.update(contract_extra or {})        # e.g. payment_amount / pay_schedule for the break-even tests
     row(ctx, cb, "customer_balance", STOCK2, snap)
     vh = upload(ctx, "FU-E02", "vehicles", "2026-11-16T11:01:00")
     row(ctx, vh, "vehicle", STOCK2, vehicle(stock=STOCK2, vin=vin, cost="3100.00"))
     pm = upload(ctx, "FU-E03", "payments", "2026-11-16T11:02:00", date(2026, 11, 2), date(2026, 11, 16))
-    row(ctx, pm, "payment_entry", "5001", pay("5001", "2026-11-02", "1000.00", contract="1000.00", stock=STOCK2), "payment_entry")
+    down = pay("5001", "2026-11-02", "1000.00", contract="1000.00", stock=STOCK2)
+    down["description"] = "Down Payment"
+    row(ctx, pm, "payment_entry", "5001", down, "payment_entry")
     row(ctx, pm, "payment_entry", "5002", pay("5002", "2026-11-09", "200.00", contract="195.00", fees="5.00", stock=STOCK2), "payment_entry")
     row(ctx, pm, "payment_entry", "5003", late_fee("5003", "2026-11-10", "25.00", stock=STOCK2), "fee_assessment")
     return u
