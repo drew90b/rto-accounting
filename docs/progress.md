@@ -18,6 +18,28 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-05 — Stage 1 stabilisation after the v0.3.0 audits (branch `stabilize/stage1`; not merged, not deployed)
+
+Two independent audits of v0.3.0 reported defects. Each one fixed below was reproduced first. No migration, no new
+permission, no business-rule change.
+
+- **Unit Cash Trace:** payment coverage now comes from every payments export, using its declared range first, and any
+  uncovered day between the sale and the as-of date is a named gap (no payback, no break-even estimate). A quiet last week
+  no longer shortens a declared range. A down payment Frazer reports must appear as Frazer's own "Down Payment" entry before
+  the history counts as complete (never assumed; DEC-37 stays open). The "stock listed with more than one VIN" warning
+  appears only on units whose match involves that stock.
+- **Purchases:** an explicit $0.00 shipping or fee is stored and shown as zero; a blank stays unknown (no fee is inferred).
+- **Transactions:** a transaction created by a purchase can no longer have its purchase-owned fields (date, type, line,
+  amount, description, category, unit, vendor, payment source) changed on the Transactions page; they change only
+  through the purchase and its review lock. Other coding fields still save.
+- **Employee view:** purchase pages no longer show a unit's acquisition cost or the admin-only unit link to employees
+  (REQ-SO-10); administrators see "Unknown" instead of $0.00 when no cost is recorded.
+- **Vehicle Reconciliation:** an upload reconciliation cannot load (for example one stock listed twice) is refused on its
+  own, with its reason shown; the other uploads are still used and Refresh no longer returns an error.
+- **Dashboard:** the money cards say they cover this app's records only (not Frazer) and name units with no cost recorded.
+- **Tests:** 19 new; full suite 793 passed, 7 skipped; the shop, vehicle-reconciliation and receipt PostgreSQL tests
+  run on disposable databases; a 25-check browser run at phone width on disposable PostgreSQL with synthetic accounts.
+
 ### 2026-12-05 — Receiving option "Inside the intended vehicle" (branch `feature/shop-receive-in-vehicle`; not merged, not deployed)
 
 - **What:** the receive form's storage place now offers **Inside the intended vehicle**, named with the vehicle's unit number and description, next to the shelves and bins (REQ-SO-24). It uses the part line's existing vehicle link, so nothing else is chosen or stored, and it is refused for a line with no linked vehicle. Receiving into a shelf or bin is unchanged. With the new option, receiving works even before any bin has been set up.
