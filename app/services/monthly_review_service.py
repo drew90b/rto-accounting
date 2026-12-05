@@ -25,13 +25,14 @@ from sqlalchemy.orm import Session
 
 from app.models.frazer_helper import FrazerHelperRun
 from app.models.frazer_intake import FrazerSourceRow, FrazerUpload, FrazerUploadException
-from app.models.monthly_review import ReviewEntryDecision
+from app.models.monthly_review import ReviewEntryDecision, ReviewExportDate
 from app.models.monthly_review import (
     ReviewIssue, ReviewIssueEvent, ReviewIssueFile, ReviewNote, ReviewSourceRecord, ReviewStepMark,
 )
 from app.models.purchase import Purchase
 from app.models.user import User
 from app.services import business_calendar as bc
+from app.services import preparation_policy as prep_pol
 from app.services import user_service
 from app.services import close_progress as cp
 from app.services import frazer_parse as fp
@@ -49,8 +50,36 @@ class DuplicateIssue(ReviewError):
         self.existing = existing
 
 
-STATUSES = ("open", "in_progress", "waiting", "resolved")
-STATUS_LABEL = {"open": "Open", "in_progress": "In progress", "waiting": "Waiting", "resolved": "Resolved"}
+STATUSES = ("open", "in_progress", "waiting", "resolved", "disclosed")
+STATUS_LABEL = {"open": "Open", "in_progress": "In progress", "waiting": "Waiting", "resolved": "Resolved",
+                "disclosed": "Missing — disclosed to CPA"}
+# Automatic issues about a record that is missing (PD-03, 2026-12-05). They never take a generic "Resolved". They end in one of:
+#   Evidence received   the record is now recorded (the app sees the condition clear and closes the issue with that outcome)
+#   Not required        the record is recorded as not required, with a reason (likewise closed by the app)
+#   Missing — disclosed to CPA   a person discloses the gap with a note; the issue stays listed and the record stays missing
+MISSING_RECORD_PREFIXES = ("source:", "snapshot:", "payroll:", "coverage:")
+OUTCOME_LABEL = {"received": "Evidence received", "not_required": "Not required"}
+
+
+def is_missing_record_issue(issue) -> bool:
+    return issue.kind == "auto" and bool(issue.auto_key) and issue.auto_key.startswith(MISSING_RECORD_PREFIXES)
+
+
+def issue_outcome(issue) -> Optional[str]:
+    """For a closed missing-record issue: the outcome the app recorded ("Evidence received" / "Not required"), else None."""
+    if issue.status != "resolved":
+        return None
+    for e in reversed(issue.events or []):
+        if e.event_type == "outcome":
+            return e.to_value
+        if e.event_type in ("status", "returned"):
+            return None
+    return None
+
+
+def is_live(issue) -> bool:
+    """Still to be worked here: not resolved and not disclosed to the CPA."""
+    return issue.status not in ("resolved", "disclosed")
 CATEGORIES = {"records": "Missing record", "coverage": "Coverage", "mapping": "Unresolved meaning",
               "payroll": "Payroll record (restricted)", "reconciliation": "Reconciliation", "other": "Other"}
 CHECKLIST = {"CL-1": "Bank and physical cash", "CL-2": "Frazer and Square activity", "CL-3": "Inventory, portfolio, debt",
@@ -200,7 +229,7 @@ def frazer_transactions(db: Session, period: Period) -> dict:
     ups = _payments_uploads(db)
     out = {"uploads": ups, "relevant": [], "has_uploads": bool(ups), "rows_seen": 0, "distinct": 0, "groups": {}, "pairs": {},
            "revised": [], "errored": [], "undated": 0, "outside": 0, "in_period": 0, "intervals": [], "present_start": None,
-           "present_end": None, "absent": [], "lapsed": [], "unreconciled": False}
+           "present_end": None, "absent": [], "lapsed": [], "unreconciled": False, "entries": [], "revised_rows": []}
     if not ups:
         return out
     ids = [u.id for u in ups]
@@ -246,6 +275,8 @@ def frazer_transactions(db: Session, period: Period) -> dict:
             continue
         if len(e.versions) > 1:
             out["revised"].append(ident)
+            out["revised_rows"].append({"identity": ident, "versions": [(f_, c_) for f_, c_ in e.versions.values()],
+                                        "uploads": [by_id[i].upload_id for i in sorted(e.uploads)]})
             continue
         if ident in err:
             out["errored"].append(ident)
@@ -278,8 +309,13 @@ def frazer_transactions(db: Session, period: Period) -> dict:
                           "kind listed, and the helper's report of the period and settings is accepted") if proof else "; ".join(f"{k}: {v}" for k, v in reasons.items())})
             if state == "undecided":
                 out["unreconciled"] = True
+            out["entries"].append({"identity": ident, "date": day, "amount": amt, "entry_class": cls or "unclassified", "fields": f,
+                                   "state": state, "uploads": [by_id[i].upload_id for i in sorted(e.uploads)]})
             if state in ("excluded", "auto_excluded"):
                 continue                                    # left out of the provisional total; kept, listed, and raised for a person
+        else:
+            out["entries"].append({"identity": ident, "date": day, "amount": amt, "entry_class": cls or "unclassified", "fields": f,
+                                   "state": "counted", "uploads": [by_id[i].upload_id for i in sorted(e.uploads)]})
         out["in_period"] += 1
         dates.append(_d(f["transaction_date"]))
         cls = cls or "unclassified"
@@ -298,6 +334,72 @@ def frazer_transactions(db: Session, period: Period) -> dict:
 def _snapshots(db: Session, etype: str) -> list:
     return (db.query(FrazerUpload).filter(FrazerUpload.export_type == etype, FrazerUpload.status == "parsed")
             .order_by(FrazerUpload.declared_export_date, FrazerUpload.id).all())
+
+
+SNAPSHOT_TYPES = (fp.CUSTOMERS, fp.VEHICLES)
+
+
+def supplied_dates(db: Session) -> dict:
+    """upload pk -> the latest ReviewExportDate a person recorded for it (earlier ones stay as history)."""
+    out = {}
+    for r in db.query(ReviewExportDate).order_by(ReviewExportDate.id):
+        out[r.upload_id] = r
+    return out
+
+
+def effective_date(u: FrazerUpload, supplied: dict):
+    """-> (date or None, source) where source is declared | supplied | unknown | none. A supplied date never replaces a declared one."""
+    if u.declared_export_date:
+        return u.declared_export_date, "declared"
+    s = supplied.get(u.id)
+    if s is None:
+        return None, "none"
+    return (s.export_date, "supplied") if s.export_date else (None, "unknown")
+
+
+def date_text(u: FrazerUpload, supplied: dict) -> str:
+    d, src = effective_date(u, supplied)
+    if src == "declared":
+        return rp._short(d)
+    s = supplied.get(u.id)
+    who = f"{user_name(s.user)}, {s.created_at:%b %-d}" if s is not None else ""
+    if src == "supplied":
+        return f"{rp._short(d)} (date supplied by {who}: {s.basis})"
+    if src == "unknown":
+        return f"export date Unknown (stated by {who}: {s.basis})"
+    return "no export date"
+
+
+def record_export_date(db: Session, user: User, upload_pk, *, export_date: str = "", unknown: bool = False, basis: str = "") -> ReviewExportDate:
+    """Record the export date a person supplies for an undated snapshot upload, or that it is Unknown. The upload is not changed."""
+    if not user.is_admin:
+        raise ReviewError("Only an administrator can record an export date.")
+    try:
+        u = db.get(FrazerUpload, int(upload_pk))
+    except (TypeError, ValueError):
+        u = None
+    if u is None or u.export_type not in SNAPSHOT_TYPES or u.status != "parsed":
+        raise ReviewError("That is not a parsed Frazer vehicle or customer-balance snapshot.")
+    if u.declared_export_date:
+        raise ReviewError(f"{u.upload_id} already carries the export date {u.declared_export_date:%b %-d, %Y}. It is kept as uploaded.")
+    basis = (basis or "").strip()
+    if len(basis) < MIN_REASON:
+        raise ReviewError(f"Say how you know the date (or why it is unknown), in at least {MIN_REASON} characters. "
+                          "For example: \"Belinda exported it at close on Nov 30; she confirmed by text.\"")
+    check_restricted_text(basis)
+    d = None
+    if not unknown:
+        d = _d((export_date or "").strip())
+        if d is None:
+            raise ReviewError("Give the export date (for example 2026-11-30), or choose Unknown.")
+        if u.uploaded_at and d > u.uploaded_at.date():
+            raise ReviewError(f"The export date cannot be after the file was uploaded ({u.uploaded_at:%b %-d, %Y}).")
+    elif (export_date or "").strip():
+        raise ReviewError("Choose either a date or Unknown, not both.")
+    r = ReviewExportDate(upload_id=u.id, export_date=d, basis=basis[:1000], user_id=user.id, created_at=datetime.utcnow())
+    db.add(r)
+    db.flush()
+    return r
 
 
 def _purchases(db: Session, period: Period) -> dict:
@@ -355,24 +457,29 @@ def records_table(db: Session, period: Period, today: date, tx: dict) -> list:
             rows.append(_row("frazer_tx", "Frazer transactions", "CL-2", "received", cov, links,
                              "Covers the period as declared (not verified)", "Review exceptions and the totals below", intervals=tx["intervals"]))
     # Snapshots
+    sup = supplied_dates(db)
     for etype, key, label in ((fp.CUSTOMERS, "frazer_customers", "Frazer customer balances"), (fp.VEHICLES, "frazer_vehicles", "Frazer vehicle list")):
         snaps = _snapshots(db, etype)
-        dated = [u for u in snaps if u.declared_export_date]
-        in_month = [u for u in dated if period.month <= u.declared_export_date <= period.end]
-        at_end = [u for u in in_month if u.declared_export_date == period.end]
+        eff = {u.id: effective_date(u, sup)[0] for u in snaps}
+        dated = [u for u in snaps if eff[u.id]]
+        in_month = [u for u in dated if period.month <= eff[u.id] <= period.end]
+        at_end = [u for u in in_month if eff[u.id] == period.end]
         links = [(u.upload_id, f"{FRAZER_HOME}uploads/{u.id}") for u in (in_month or snaps[-1:])]
-        undated = len(snaps) - len(dated)
-        note = f" {undated} upload(s) have no export date and are not placed in any month." if undated else ""
+        undated = [u for u in snaps if effective_date(u, sup)[1] == "none"]
+        unknown = [u for u in snaps if effective_date(u, sup)[1] == "unknown"]
+        note = (f" {len(undated)} upload(s) have no export date and are not placed in any month." if undated else "") + \
+               (f" {len(unknown)} upload(s) have an export date stated as Unknown and are not placed in any month." if unknown else "")
         if at_end:
-            rows.append(_row(key, label, "CL-3", "received", "Snapshot dated " + ", ".join(rp._short(u.declared_export_date) for u in at_end),
+            rows.append(_row(key, label, "CL-3", "received", "Snapshot dated " + ", ".join(date_text(u, sup) for u in at_end),
                              links, "Month-end snapshot received (still a snapshot, not transaction coverage)", "Review it" + note, detail=note))
         elif in_month:
             rows.append(_row(key, label, "CL-3", "partial",
-                             "Snapshot dated " + ", ".join(rp._short(u.declared_export_date) for u in in_month),
+                             "Snapshot dated " + ", ".join(date_text(u, sup) for u in in_month),
                              links, f"Month-end snapshot ({rp._short(period.end)}) still needed; a snapshot date is not transaction coverage",
                              "Upload a snapshot on month end", detail=note))
         else:
-            other = f"{len(snaps)} upload(s) from other months" if snaps else "none uploaded"
+            other = (f"{len(dated)} dated upload(s), none in {period.label}" if dated else
+                     "no upload dated in this month" if snaps else "none uploaded")
             rows.append(_row(key, label, "CL-3", "missing", other, [("Frazer Intake", FRAZER_HOME)] + links[:0],
                              f"A snapshot dated {rp._short(period.end)}", "Download from Frazer on month end and upload", detail=note))
     # Purchases / receipts
@@ -393,6 +500,7 @@ def records_table(db: Session, period: Period, today: date, tx: dict) -> list:
         rec = [a for a in mine if a.status == "received"]
         props = [a for a in mine if a.status == "not_required"]
         confs = [a for a in mine if a.status == "not_required_confirmed" and any(p.user_id != a.user_id for p in props)]
+        single = [a for a in mine if a.status == "not_required_admin"]
         ints = [(a.coverage_start, a.coverage_end) for a in rec if a.coverage_start and a.coverage_end]
         if rec:
             gaps = rp.uncovered(period, ints)
@@ -407,6 +515,12 @@ def records_table(db: Session, period: Period, today: date, tx: dict) -> list:
             else:
                 rows.append(_row(key, SOURCES[key], SOURCE_REF[key], "received", cov, [], "Recorded as received (the file is not stored here)",
                                  "Reconcile outside the app", manual=True, intervals=ints))
+        elif single:
+            a = single[-1]
+            ev = f"; evidence: {a.where_kept}" if a.where_kept else "; no evidence reference given"
+            rows.append(_row(key, SOURCES[key], SOURCE_REF[key], "not_required",
+                             f"Not required this month: {a.note} (recorded by {user_name(a.user)} on {a.created_at:%b %-d} under the "
+                             f"single-administrator policy{ev})", [], "Recorded by one administrator", "None", manual=True))
         elif confs:
             p, c = props[-1], confs[-1]
             rows.append(_row(key, SOURCES[key], SOURCE_REF[key], "not_required",
@@ -475,13 +589,15 @@ def figures(db: Session, period: Period, tx: dict, records: list) -> dict:
             "lapsed": [{**x, "amount": _money(x["amount"])} for x in tx["lapsed"]], "history": [], "decided": 0,
             "present": rp.fmt_range(tx["present_start"], tx["present_end"]) if tx["present_start"] else None,
         }
+    sup = supplied_dates(db)
     for etype, label in ((fp.CUSTOMERS, "Customer balances"),):
         for u in _snapshots(db, etype):
             s = u.summary_json or {}
-            f["snapshots"].append({"label": label, "upload": u, "date": u.declared_export_date,
+            d_, src = effective_date(u, sup)
+            f["snapshots"].append({"label": label, "upload": u, "date": d_, "date_text": date_text(u, sup), "date_source": src,
                                    "records": u.row_count, "total": _money(s.get("balance_sum_as_reported")) if s.get("balance_sum_as_reported") is not None else None,
-                                   "in_month": bool(u.declared_export_date and period.month <= u.declared_export_date <= period.end),
-                                   "month_end": u.declared_export_date == period.end})
+                                   "in_month": bool(d_ and period.month <= d_ <= period.end),
+                                   "month_end": d_ == period.end})
     pur = _purchases(db, period)
     f["spending"] = pur
     f["unavailable"] = [
@@ -661,7 +777,18 @@ def update_issue(db: Session, issue: ReviewIssue, user: User, *, owner_id=_UNSET
     if status is not None and status != issue.status:
         if status not in STATUSES:
             raise ReviewError("Choose a status from the list.")
-        if "resolved" in (status, issue.status) and not note:
+        missing_record = is_missing_record_issue(issue)
+        if status == "resolved" and missing_record:
+            raise ReviewError("A missing-record issue is not resolved by hand. It closes when the record is recorded as received, or as "
+                              "not required with a reason. If the record cannot be had in time, choose \"Missing — disclosed to CPA\" "
+                              "and say what is missing and who is getting it.")
+        if status == "disclosed":
+            if not missing_record:
+                raise ReviewError("Only a missing-record issue can be disclosed to the CPA as missing.")
+            if len(note) < MIN_REASON:
+                raise ReviewError(f"Say what is missing and who is getting it, in at least {MIN_REASON} characters. "
+                                  "This note goes to the CPA with the gap.")
+        if ("resolved" in (status, issue.status) or "disclosed" in (status, issue.status)) and not note:
             raise ReviewError("Resolving or reopening needs a note saying what was decided or done. "
                               "It does not change any source record or verify anything.")
         _log(db, issue, "status", user, frm=STATUS_LABEL[issue.status], to=STATUS_LABEL[status], body=note, now=now)
@@ -780,6 +907,13 @@ def _candidates(db: Session, period: Period, today: date, tx: dict, records: lis
     return c
 
 
+def _outcome_for(key: str, rec_status: dict) -> str:
+    """Why a missing-record condition cleared: the record row says not required, or it is received."""
+    if key.startswith("source:") and rec_status.get(key.split(":", 1)[1]) == "not_required":
+        return "not_required"
+    return "received"
+
+
 def sync_auto_issues(db: Session, period: Period, today: date, tx: Optional[dict] = None, records: Optional[list] = None) -> dict:
     """Idempotent: one issue per (month, key). Returns counts. Caller commits."""
     out = {"created": 0, "evidence": 0, "cleared": 0, "returned": 0}
@@ -815,10 +949,20 @@ def sync_auto_issues(db: Session, period: Period, today: date, tx: Optional[dict
             else:
                 _log(db, issue, "returned", None, body="The detected condition is back.", now=now)
             out["returned"] += 1
+    rec_status = {r["key"]: r["status"] for r in records}
     for key, issue in existing.items():
         if key not in cands and issue.auto_active:
             issue.auto_active = False
-            _log(db, issue, "cleared", None, body="The condition is no longer detected. The issue stays as it is until a person resolves it.", now=now)
+            if is_missing_record_issue(issue) and issue.status != "resolved":
+                outcome = _outcome_for(key, rec_status)
+                was = STATUS_LABEL[issue.status]
+                _log(db, issue, "outcome", None, frm=was, to=OUTCOME_LABEL[outcome],
+                     body=("The record is now recorded as received." if outcome == "received" else
+                           "The record is now recorded as not required this month, with a reason.")
+                          + (" It had been disclosed to the CPA as missing." if issue.status == "disclosed" else ""), now=now)
+                issue.status = "resolved"
+            else:
+                _log(db, issue, "cleared", None, body="The condition is no longer detected. The issue stays as it is until a person resolves it.", now=now)
             out["cleared"] += 1
     db.flush()
     return out
@@ -899,10 +1043,14 @@ def add_attestation(db: Session, user: User, month: date, *, source_key: str, st
     if status == "not_required":
         if source_key not in cp.RECORD_NOT_REQUIRED_OK:
             raise ReviewError(f"{SOURCES[source_key]} is a mandatory record every month and cannot be marked not required. "
-                              "Record it, or add an issue explaining what is missing.")
+                              "Record it, or disclose it to the CPA as missing.")
         if len(note) < 15:
             raise ReviewError(f"Say why it is not required. The only accepted condition is: {cp.RECORD_NOT_REQUIRED_OK[source_key]}")
-        if not where_kept:
+        if prep_pol.single_admin_not_required(db):
+            status = "not_required_admin"          # counts at once; recorded as one administrator's decision (PD-02)
+            if not user.is_admin:
+                raise ReviewError("Only an administrator can record a source as not required.")
+        elif not where_kept:
             raise ReviewError("Say where the evidence is kept (outside this app).")
         s = e = None
     elif source_key == "payroll_weekly":
@@ -947,7 +1095,7 @@ def confirm_not_required(db: Session, user: User, month: date, record_id: int) -
 # --- the whole page -----------------------------------------------------------------------------------------------------
 
 def _next_action(issues: list, notes: list, today: date, period_key: str) -> dict:
-    live = [i for i in issues if i.status != "resolved"]
+    live = [i for i in issues if is_live(i)]
     overdue = sorted([i for i in live if i.due_date and i.due_date < today], key=lambda i: i.due_date)
     if overdue:
         i = overdue[0]
@@ -975,12 +1123,13 @@ def build_review(db: Session, month: date, today: date, *, sync: bool = True) ->
     records = records_table(db, period, today, tx)
     sync_counts = sync_auto_issues(db, period, today, tx, records) if sync else {}
     issues = (db.query(ReviewIssue).filter(ReviewIssue.month == period.month).all())
-    issues.sort(key=lambda i: (i.status == "resolved", i.due_date or date.max, i.id))
+    issues.sort(key=lambda i: (i.status == "resolved", i.status == "disclosed", i.due_date or date.max, i.id))
     notes = db.query(ReviewNote).filter(ReviewNote.month == period.month).order_by(ReviewNote.id.desc()).all()
     atts = _attestations(db, period.month)
     expected = [r for r in records if r["expected"] and r["status"] != "not_due"]
     complete = [r for r in expected if r["status"] in ("received", "not_required")]
-    live = [i for i in issues if i.status != "resolved"]
+    live = [i for i in issues if is_live(i)]
+    disclosed = [i for i in issues if i.status == "disclosed"]
     overdue = [i for i in live if i.due_date and i.due_date < today]
     touched = bool(notes or atts or any(r["status"] in ("received", "partial") for r in records if r["key"].startswith("frazer")))
     headline = "In review" if notes else ("Collecting records" if touched else "Not started")
@@ -993,7 +1142,7 @@ def build_review(db: Session, month: date, today: date, *, sync: bool = True) ->
         today=today, wd0=wd0, period=period, records={r["key"]: r for r in records}, purchases=_purchases(db, period),
         pay_fridays=rp.fridays(period.start, period.end),
         payroll_done={a.period_label for a in atts if a.source_key == "payroll_weekly" and a.status == "received"},
-        marks=cp.marks_state(marks), issues=issues))
+        marks=cp.marks_state(marks), issues=issues, single_owner=prep_pol.single_owner(db)))
     sched = cp.schedule(close, period.month, today)
     ind = bc.indicator(period.month, today)
     ind["next_activity"] = cp.next_scheduled(sched)
@@ -1036,6 +1185,7 @@ def build_review(db: Session, month: date, today: date, *, sync: bool = True) ->
     summaries = {
         "records": f"{len(complete)} of {len(expected)} in place · {miss} missing · {part} partial",
         "attention": f"{len(live)} open · {len(overdue)} overdue · {sum(1 for i in live if not i.owner_user_id)} without an owner"
+                     + (f" · {len(disclosed)} disclosed to CPA as missing" if disclosed else "")
                      + (f" · {len(answered)} reply to review" if answered else ""),
         "figures": ((f"Frazer: {tx['in_period']} entries" + (" (partial coverage)" if records[0]['status'] != 'received' else "")
                      + (f" · {len(tx['absent'])} not in a later export" + (" · UNRECONCILED" if tx["unreconciled"] else " · decided") if tx["absent"] else "")) if tx["relevant"]
@@ -1047,7 +1197,7 @@ def build_review(db: Session, month: date, today: date, *, sync: bool = True) ->
     return {
         "close": close, "schedule": sched, "indicator": ind, "marks": marks, "overdue_activities": overdue_acts,
         "period": period, "today": today, "records": records, "tx": tx, "figures": fig_tx,
-        "issues": issues, "live_issues": live, "overdue": overdue, "notes": notes, "recon": recon, "owners": owners,
+        "issues": issues, "live_issues": live, "disclosed_issues": disclosed, "overdue": overdue, "notes": notes, "recon": recon, "owners": owners,
         "attestations": atts, "sync": sync_counts, "links": allowed_links(db, period.month), "files": dict(files), "answered": answered,
         "alerts": alerts, "summaries": summaries,
         "status": {"headline": headline, "records_complete": len(complete), "records_expected": len(expected),
@@ -1103,12 +1253,17 @@ def set_step_mark(db: Session, user: User, month: date, today: date, *, step_key
         if action == "clear" and not note:
             raise ReviewError("Say why you are clearing it.")
     elif action == "set":
+        single = prep_pol.single_owner(db)
+        if single and kind == "confirm":
+            raise ReviewError("The single-owner policy is in force: record the owner review only. There is no separate confirmation.")
         prep = [c for c in step["criteria"] if c["track"] == "prep" and c["kind"] != "signoff"]
         if kind in ("confirm", "review") and any(not c["met"] for c in prep):
             raise ReviewError("The records for this step are not all in place yet, so it cannot be reviewed. "
                               "Uploading a file or recording a record is not the review itself.")
-        if kind == "review" and not any(c["key"] == "confirm" and c["met"] for c in step["criteria"]):
+        if kind == "review" and not single and not any(c["key"] == "confirm" and c["met"] for c in step["criteria"]):
             raise ReviewError("Record Steve's review before Drew's.")
+        if kind == "review" and single:
+            note = (prep_pol.SINGLE_OWNER_DISCLOSURE + (" " + note if note else ""))
         if kind == "approve":
             others = [c for c in step["criteria"] if c["key"] != "approve"]
             blocked = [c["label"] for c in others if not c["met"]]

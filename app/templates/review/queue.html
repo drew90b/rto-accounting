@@ -6,11 +6,14 @@
   <h1 class="page-title">Review{% if pending_count %} <span class="badge badge-red">{{ pending_count }}</span>{% endif %}</h1>
 </div>
 
+{% set mq = '&month=' ~ month if month else '' %}
+{% if month %}<div class="card" style="padding:8px 12px;margin-bottom:8px;">Showing items dated in <strong>{{ month_label }}</strong> only.
+  <a href="/finance/review/?month={{ month }}#prep-step-3">← Return to {{ month_label }} preparation</a> · <a href="/review/?show={{ show }}">Show every month</a></div>{% endif %}
 <div class="filter-bar">
-  <a href="/review/?show=all" class="btn btn-sm {% if show == 'all' %}btn-primary{% else %}btn-secondary{% endif %}">All</a>
-  <a href="/review/?show=purchases" class="btn btn-sm {% if show == 'purchases' %}btn-primary{% else %}btn-secondary{% endif %}">Purchases</a>
-  <a href="/review/?show=expenses" class="btn btn-sm {% if show == 'expenses' %}btn-primary{% else %}btn-secondary{% endif %}">Expenses</a>
-  <a href="/review/?show=reviewed" class="btn btn-sm {% if show == 'reviewed' %}btn-primary{% else %}btn-secondary{% endif %}">Reviewed</a>
+  <a href="/review/?show=all{{ mq }}" class="btn btn-sm {% if show == 'all' %}btn-primary{% else %}btn-secondary{% endif %}">All</a>
+  <a href="/review/?show=purchases{{ mq }}" class="btn btn-sm {% if show == 'purchases' %}btn-primary{% else %}btn-secondary{% endif %}">Purchases</a>
+  <a href="/review/?show=expenses{{ mq }}" class="btn btn-sm {% if show == 'expenses' %}btn-primary{% else %}btn-secondary{% endif %}">Expenses</a>
+  <a href="/review/?show=reviewed{{ mq }}" class="btn btn-sm {% if show == 'reviewed' %}btn-primary{% else %}btn-secondary{% endif %}">Reviewed</a>
 </div>
 
 {% if not items %}
@@ -66,7 +69,7 @@
       <div class="review-actions">
         <a href="/purchases/{{ p.id }}/edit" class="btn btn-secondary">Review Details</a>
         {% if p.review_status.value != 'reviewed' %}
-        <form method="post" action="/review/purchases/{{ p.id }}/reviewed" style="margin:0;">
+        <form method="post" action="/review/purchases/{{ p.id }}/reviewed" style="margin:0;"><input type="hidden" name="show" value="{{ show }}"><input type="hidden" name="month" value="{{ month }}">
           <button type="submit" class="btn btn-success">Mark Reviewed</button>
         </form>
         {% endif %}
@@ -92,7 +95,7 @@
       <div class="review-actions">
         <a href="/transactions/{{ t.id }}/edit" class="btn btn-secondary">Review Details</a>
         {% if t.review_status.value != 'reviewed' %}
-        <form method="post" action="/review/transactions/{{ t.id }}/reviewed" style="margin:0;">
+        <form method="post" action="/review/transactions/{{ t.id }}/reviewed" style="margin:0;"><input type="hidden" name="show" value="{{ show }}"><input type="hidden" name="month" value="{{ month }}">
           <button type="submit" class="btn btn-success">Mark Reviewed</button>
         </form>
         {% endif %}

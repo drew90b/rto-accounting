@@ -15,7 +15,6 @@
     <a class="btn btn-secondary btn-sm" href="{{ base }}/?month={{ next_month }}">{{ next_month }} →</a>
   </form>
 </div>
-{% if msg %}<div class="alert alert-success" style="max-width:980px;">{{ msg }}</div>{% endif %}
 {% if error %}<div class="alert alert-error" style="max-width:980px;">{{ error }}{% if duplicate %} <a href="#issue-{{ duplicate.issue_id }}">Open {{ duplicate.issue_id }}</a>{% endif %}</div>{% endif %}
 
 <style>
@@ -28,7 +27,11 @@
 @media (max-width:700px){.mr-issue-sum{grid-template-columns:1fr 1fr;}.mr-issue-sum>span:first-child{grid-column:1 / -1;}}
 </style>
 {% set st = d.status %}{% set f = d.figures %}
+{% include "monthly_review/_guide.html" %}
+<details class="card mr-sec" id="close-detail" style="max-width:980px;margin-bottom:10px;padding:0;" {% if request.query_params.get('all') or request.query_params.get('open') %}open{% endif %}>
+  <summary class="mr-sum" style="padding:10px 12px;"><span class="mr-sum-t">Close workday, progress and close steps</span><span class="form-hint">Detail behind the guided steps, with the system's reference codes</span></summary>
 {% include "monthly_review/_top.html" %}
+</details>
 <p class="form-hint" style="max-width:980px;margin:0 0 6px;">Sections below are collapsed to one line each; open any of them for the full tables and forms. <a href="{{ base }}/?month={{ month_key }}&all=1">Open all</a> · <a href="{{ base }}/?month={{ month_key }}">Collapse</a></p>
 
 <details class="card mr-sec" id="status" style="max-width:980px;margin-bottom:10px;" {% if request.query_params.get('all') %}open{% endif %}>
@@ -100,7 +103,7 @@
               <span><strong>{{ i.issue_id }}</strong> {{ i.title }}
                 <span class="form-hint">{% if i in d.answered %}<strong style="color:#1e40af;">reply from owner · </strong>{% endif %}{{ CATEGORIES.get(i.category) }}{% if i.checklist_ref %} · {{ i.checklist_ref }}{% endif %}{% if i.kind == 'auto' %} · detected automatically{% endif %}{% if i.kind == 'auto' and not i.auto_active %} · <strong>condition no longer detected</strong>{% endif %}</span></span>
               <span>{{ i.owner.display_name or i.owner.username if i.owner_user_id else 'Nobody' }}</span>
-              <span><span class="badge {{ 'badge-green' if i.status == 'resolved' else ('badge-blue' if i.status == 'in_progress' else ('badge-yellow' if i.status == 'waiting' else 'badge-gray')) }}">{{ STATUS_LABEL[i.status] }}</span></span>
+              <span><span class="badge {{ 'badge-green' if i.status == 'resolved' else ('badge-blue' if i.status in ('in_progress', 'disclosed') else ('badge-yellow' if i.status == 'waiting' else 'badge-gray')) }}">{{ OUTCOME(i) or STATUS_LABEL[i.status] }}</span></span>
               <span {% if i.due_date and i.due_date < today and i.status != 'resolved' %}style="color:#b91c1c;font-weight:600;"{% endif %}>{{ i.due_date.strftime('%b %-d') if i.due_date else '—' }}{% if i.due_is_proposed and i.due_date %} <span class="form-hint">proposed</span>{% endif %}{% if i.due_date and i.due_date < today and i.status != 'resolved' %} overdue{% endif %}</span>
             </summary>
             <div style="padding:6px 10px 12px;">
@@ -110,11 +113,12 @@
               <form method="post" action="{{ base }}/issues/{{ i.id }}/update" class="form-grid">
                 <input type="hidden" name="month" value="{{ month_key }}">
                 <div class="form-group"><label>Owner</label><select name="owner_id"><option value="">Nobody</option>{% for u in d.owners %}<option value="{{ u.id }}" {{ 'selected' if i.owner_user_id == u.id }}>{{ u.display_name or u.username }}{{ '' if u.is_admin else ' (no access to this page)' }}</option>{% endfor %}</select></div>
-                <div class="form-group"><label>Status</label><select name="status">{% for k, l in STATUS_LABEL.items() %}<option value="{{ k }}" {{ 'selected' if i.status == k }}>{{ l }}</option>{% endfor %}</select></div>
+                {% set mrec = is_missing_record(i) %}
+                <div class="form-group"><label>Status</label><select name="status">{% for k, l in STATUS_LABEL.items() %}{% if (mrec and (k != 'resolved' or i.status == 'resolved')) or (not mrec and k != 'disclosed') %}<option value="{{ k }}" {{ 'selected' if i.status == k }}>{{ l }}</option>{% endif %}{% endfor %}</select></div>
                 <div class="form-group"><label>Due date</label><input type="date" name="due_date" value="{{ i.due_date.isoformat() if i.due_date else '' }}"></div>
-                <div class="form-group form-full"><label>Internal note {% if i.status != 'resolved' %}(required to resolve){% else %}(required to reopen){% endif %}</label><input type="text" name="note" maxlength="500" placeholder="What was decided or done? Only administrators see this."></div>
+                <div class="form-group form-full"><label>Internal note {% if mrec %}(required to disclose or reopen){% elif i.status != 'resolved' %}(required to resolve){% else %}(required to reopen){% endif %}</label><input type="text" name="note" maxlength="500" placeholder="What was decided or done? Only administrators see this."></div>
                 {% if i.owner_user_id and not i.restricted %}<div class="form-group form-full"><label>Message to the owner (they will see this)</label><input type="text" name="message_to_owner" maxlength="500" placeholder="A question or instruction for {{ i.owner.display_name or i.owner.username }}"></div>{% endif %}
-                <div class="form-group form-full form-hint">{% if i.restricted %}Restricted (payroll): write no amounts or names. {% endif %}Resolving records a decision. It does not change a source record, verify a balance or complete a close step.</div>
+                <div class="form-group form-full form-hint">{% if i.restricted %}Restricted (payroll): write no amounts or names. {% endif %}{% if mrec %}A missing-record issue closes only when the record is recorded as received or as not required. If it cannot be had, choose "Missing — disclosed to CPA" and say what is missing; it stays listed as missing.{% else %}Resolving records a decision. It does not change a source record, verify a balance or complete a close step.{% endif %}</div>
                 <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Save</button></div>
               </form>
               {% if d.files.get(i.id) %}<div style="margin-top:6px;font-size:13px;"><strong>Files:</strong> {% for f in d.files[i.id] %}<a href="/my-actions/files/{{ f.id }}">{{ f.original_filename }}</a> <span class="form-hint">({{ f.user.display_name or f.user.username }}, {{ f.created_at | mrlocal }})</span>{{ ' · ' if not loop.last }}{% endfor %}</div>{% endif %}
@@ -198,7 +202,7 @@
   {% if not f.snapshots %}<p>Not available: no customer-balance snapshot has been uploaded.</p>{% else %}
   <div class="table-container mr-scroll" role="region" tabindex="0" aria-label="Table; scrolls sideways if it does not fit"><table class="mr-stack">
     <thead><tr><th>Snapshot</th><th>Accounts</th><th>Balance as reported</th><th>Month end?</th></tr></thead>
-    <tbody>{% for s in f.snapshots %}<tr><td data-label="Snapshot"><a href="/finance/frazer/uploads/{{ s.upload.id }}">{{ s.upload.upload_id }}</a> · {{ s.date | mrday if s.date else 'no export date' }}</td><td data-label="Accounts">{{ s.records }}</td><td data-label="Balance as reported">{{ s.total or '—' }}</td><td data-label="Month end?">{{ 'Yes' if s.month_end else 'No, not month end' }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for s in f.snapshots %}<tr><td data-label="Snapshot"><a href="/finance/frazer/uploads/{{ s.upload.id }}">{{ s.upload.upload_id }}</a> · {{ s.date | mrday if s.date_source == 'declared' else s.date_text }}</td><td data-label="Accounts">{{ s.records }}</td><td data-label="Balance as reported">{{ s.total or '—' }}</td><td data-label="Month end?">{{ 'Yes' if s.month_end else 'No, not month end' }}</td></tr>{% endfor %}</tbody>
   </table></div>
   <p class="form-hint">Snapshots are not added together and are not month movement. The Nov 8 exports are snapshots of Nov 8; they are not Nov 1 opening balances.</p>{% endif %}
 

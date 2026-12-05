@@ -89,6 +89,9 @@ def reply(db: Session, user: User, issue: ReviewIssue, *, body: str = "", status
         raise ActionError("Write a reply, or choose a status.")
     if status and status not in OWNER_STATUSES:
         raise ActionError("You can mark a question In progress or Waiting. Only an administrator can resolve it.")
+    if status and status != issue.status and issue.status == "disclosed":
+        raise ActionError("This gap has been disclosed to the CPA as missing. Write a reply, or record the record if you have it; "
+                          "an administrator decides whether to reopen it.")
     svc.check_restricted_text(body, restricted=issue.restricted)
     n, now = 0, datetime.utcnow()
     if status and status != issue.status:

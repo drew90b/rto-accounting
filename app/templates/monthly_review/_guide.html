@@ -1,0 +1,196 @@
+{# Guided Monthly Preparation (Slice 1a): Today card, four plain-language steps, sign-off and the CPA workbook. No spec codes here. #}
+<style>
+.prep{max-width:980px;margin:0 0 12px;}
+.prep-banner{background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;font-weight:600;font-size:14px;}
+.prep-pills{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
+.prep-pill{border-radius:12px;padding:3px 10px;font-size:13px;font-weight:600;background:#f3f4f6;color:#374151;}
+.prep-pill.action{background:#fee2e2;color:#991b1b;}.prep-pill.done{background:#dcfce7;color:#166534;}
+.prep-pill.waiting{background:#fef9c3;color:#854d0e;}.prep-pill.cpa{background:#e0e7ff;color:#3730a3;}
+.prep-next{border-left:4px solid #2563eb;background:#eff6ff;padding:8px 10px;border-radius:4px;font-size:14px;margin-bottom:8px;}
+.prep-step{border:1px solid #e5e7eb;border-radius:6px;margin:6px 0;padding:6px 10px;}
+.prep-step>summary{cursor:pointer;font-weight:700;font-size:15px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.prep-five{margin:6px 0;font-size:13px;line-height:1.45;}
+.prep-five dt{font-weight:700;margin-top:4px;}.prep-five dd{margin:0;}
+.prep-item{border-top:1px solid #f1f5f9;padding:8px 0;}
+.prep-item form{margin-top:6px;}
+.prep-item input[type=text],.prep-item input[type=date],.prep-item textarea,.prep-item select{max-width:100%;}
+.prep-st{font-size:12px;font-weight:700;border-radius:10px;padding:1px 8px;white-space:nowrap;}
+.prep-st.done{background:#dcfce7;color:#166534;}.prep-st.action{background:#fee2e2;color:#991b1b;}
+.prep-st.waiting{background:#fef9c3;color:#854d0e;}.prep-st.cpa{background:#e0e7ff;color:#3730a3;}
+.prep details>summary{cursor:pointer;}
+</style>
+{% set fg = form.get('guide_step', '') %}
+<div class="card prep" id="prep">
+  <div class="prep-banner">Monthly preparation — source totals and evidence index for the CPA. Not reconciled · Not closed.</div>
+  <div class="prep-pills" aria-label="Where this month stands">
+    <span class="prep-pill done">Done {{ g.counts.done }}</span>
+    <span class="prep-pill action">Actionable now {{ g.counts.action }}</span>
+    <span class="prep-pill waiting">Waiting on a date {{ g.counts.waiting }}</span>
+    <span class="prep-pill cpa">Held open for the CPA {{ g.counts.cpa }}</span>
+  </div>
+  {% set so0 = g.signoff %}
+  {% if so0.signed %}<div class="prep-next" style="border-left-color:{{ '#b45309' if so0.changes else '#16a34a' }};background:{{ '#fffbeb' if so0.changes else '#f0fdf4' }};" id="prep-signed-banner">
+    <strong>Signed off</strong> by {{ so0.by.display_name or so0.by.username }}, {{ so0.at | mrlocal }}.
+    {% if so0.changes %}<strong>Changed since sign-off: {{ so0.changes | length }} change{{ '' if so0.changes | length == 1 else 's' }}.</strong> What you see below is current data, not what was signed. <a href="#prep-signoff" onclick="document.getElementById('prep-step-4').open=true">See the changes</a>{% else %}No changes detected since sign-off.{% endif %}</div>
+  {% elif so0.withdrawn %}<div class="prep-next" style="border-left-color:#6b7280;background:#f9fafb;" id="prep-signed-banner"><strong>Not signed off.</strong> The sign-off by {{ so0.withdrawn.signed_by.display_name or so0.withdrawn.signed_by.username }} ({{ so0.withdrawn.signed_at | mrlocal }}) was withdrawn by {{ so0.withdrawn.by.display_name or so0.withdrawn.by.username }} on {{ so0.withdrawn.at | mrlocal }}: {{ so0.withdrawn.reason }}</div>{% endif %}
+  <div class="prep-next"><strong>Next:</strong> {{ g.next.text }}
+    <div style="margin-top:4px;"><a class="btn btn-primary btn-sm" id="prep-go" href="{{ g.next.href }}">Go to next action</a></div></div>
+
+  {% set first_open = (g.steps | rejectattr('done') | list | first) %}
+  {% for s in g.steps %}
+  <details class="prep-step" id="prep-step-{{ s.n }}" {% if fg == s.n|string or (not fg and first_open and first_open.n == s.n) %}open{% endif %}>
+    <summary><span>{{ s.n }}. {{ s.title }}</span><span class="prep-st {{ ('cpa' if s.gaps else 'done') if s.done else 'action' }}">{{ ('Done · gaps disclosed to CPA' if s.gaps else 'Done') if s.done else 'To do' }}</span></summary>
+    <dl class="prep-five">
+      <dt>What to gather</dt><dd>{{ s.gather }}</dd>
+      <dt>Acceptable evidence</dt><dd>{{ s.evidence }}</dd>
+      <dt>Who acts</dt><dd>{{ s.who }}</dd>
+      <dt>Decision needed</dt><dd>{{ s.decision }}</dd>
+      <dt>What remains unresolved</dt><dd>{{ s.remains }}</dd>
+    </dl>
+
+    {% for it in s.get('items', []) %}
+    <div class="prep-item" id="prep-item-{{ it.key }}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><strong>{{ it.label }}</strong><span class="prep-st {{ it.state }}">{{ it.status_text }}</span></div>
+      <div class="form-hint">{{ it.detail }}{% if it.still %} · Still needed: {{ it.still }}{% endif %}</div>
+      {% for d_ in it.disclosures %}<div class="form-hint"><strong>Disclosed to the CPA</strong> by {{ d_.by.display_name or d_.by.username }}, {{ d_.at | mrlocal }}: {{ d_.note }} · <strong>Now:</strong> {{ d_.now }}{% if d_.open %}. The record is still missing.{% endif %}</div>{% endfor %}
+      {% if it.state != 'done' %}
+        {% if it.key.startswith('frazer') %}<div style="margin-top:4px;"><a href="/finance/frazer/">Upload in Frazer Intake</a></div>{% endif %}
+        {% if it.manual %}
+        <details {% if form.get('source_key') == it.key and form.get('status') == 'received' and fg %}open{% endif %}><summary>Record it as received</summary>
+          <form method="post" action="{{ base }}/records" class="form-grid">
+            <input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="source_key" value="{{ it.key }}">
+            <input type="hidden" name="status" value="received"><input type="hidden" name="guide_step" value="{{ s.n }}">
+            {% set mine = form.get('source_key') == it.key and form.get('status') == 'received' %}
+            {% if it.key == 'payroll_weekly' %}
+            <div class="form-group"><label for="g-pd-{{ it.key }}">Pay date</label><input id="g-pd-{{ it.key }}" type="date" name="pay_date" value="{{ form.get('pay_date', '') if mine else '' }}"></div>
+            {% else %}
+            <div class="form-group"><label for="g-cs-{{ it.key }}">Covers from</label><input id="g-cs-{{ it.key }}" type="date" name="coverage_start" value="{{ form.get('coverage_start', '') if mine else p.start.isoformat() }}"></div>
+            <div class="form-group"><label for="g-ce-{{ it.key }}">Covers to</label><input id="g-ce-{{ it.key }}" type="date" name="coverage_end" value="{{ form.get('coverage_end', '') if mine else p.end.isoformat() }}"></div>
+            {% endif %}
+            <div class="form-group form-full"><label for="g-wk-{{ it.key }}">Where it is kept (outside this app)</label><input id="g-wk-{{ it.key }}" type="text" name="where_kept" maxlength="200" value="{{ form.get('where_kept', '') if mine else '' }}"></div>
+            {% if it.key == 'payroll_weekly' %}<div class="form-group form-full form-hint">Restricted: write no amounts or names.</div>{% endif %}
+            <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">Record received</button></div>
+          </form></details>
+        {% endif %}
+        {% if it.can_not_require %}
+        {% set mine = form.get('source_key') == it.key and form.get('status') == 'not_required' %}
+        <details {% if mine and fg %}open{% endif %}><summary>Not required this month</summary>
+          <form method="post" action="{{ base }}/records" class="form-grid">
+            <input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="source_key" value="{{ it.key }}">
+            <input type="hidden" name="status" value="not_required"><input type="hidden" name="guide_step" value="{{ s.n }}">
+            <div class="form-group form-full"><label for="g-nr-{{ it.key }}">Reason (at least 15 characters)</label><input id="g-nr-{{ it.key }}" type="text" name="note" maxlength="300" value="{{ form.get('note', '') if mine else '' }}"></div>
+            {% if g.policies[1].value == 'single_admin' %}
+            <div class="form-group form-full"><label for="g-nre-{{ it.key }}">Evidence reference, if one exists (optional)</label><input id="g-nre-{{ it.key }}" type="text" name="where_kept" maxlength="200" value="{{ form.get('where_kept', '') if mine else '' }}"></div>
+            <div class="form-group form-full form-hint">Recorded at once as your decision, with your name and the time. Leave the evidence reference blank if nothing exists; do not invent one.</div>
+            {% else %}
+            <div class="form-group form-full"><label for="g-nre-{{ it.key }}">Where the evidence is kept</label><input id="g-nre-{{ it.key }}" type="text" name="where_kept" maxlength="200" value="{{ form.get('where_kept', '') if mine else '' }}"></div>
+            <div class="form-group form-full form-hint">Two-administrator policy: this is a proposal until a different administrator confirms it (section 2 below).</div>
+            {% endif %}
+            <div class="form-actions"><button class="btn btn-secondary btn-sm" type="submit">Record not required</button></div>
+          </form></details>
+        {% endif %}
+        {% if it.can_disclose %}
+        {% set mine = form.get('disclose_key') == it.key %}
+        <details {% if mine %}open{% endif %}><summary>Missing — disclose to the CPA</summary>
+          <form method="post" action="{{ base }}/disclose" class="form-grid">
+            <input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="source_key" value="{{ it.key }}">
+            <div class="form-group form-full"><label for="g-dn-{{ it.key }}">What is missing and who is getting it (at least 15 characters)</label><textarea id="g-dn-{{ it.key }}" name="note" rows="2" maxlength="500">{{ form.get('disclose_note', '') if mine else '' }}</textarea></div>
+            <div class="form-group form-full form-hint">This lets the handoff go ahead. The record stays missing here and in the workbook.</div>
+            <div class="form-actions"><button class="btn btn-secondary btn-sm" type="submit">Disclose to CPA</button></div>
+          </form></details>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    {% if s.n == 1 and s.undated %}
+    <div class="prep-item"><strong>Snapshot uploads without an export date</strong>
+      <div class="form-hint">The upload is kept exactly as it came in. A date you supply is stored separately, with your name, the time and how you know it.</div>
+      {% for u in s.undated %}
+      <div id="prep-upload-{{ u.upload.id }}" style="margin-top:6px;">
+        <div><a href="/finance/frazer/uploads/{{ u.upload.id }}">{{ u.upload.upload_id }}</a> {{ u.upload.original_filename }} · <span class="prep-st {{ 'action' if u.source == 'none' else 'done' }}">{{ u.text }}</span></div>
+        {% set mine = form.get('upload_pk') == u.upload.id|string %}
+        <details {% if mine or u.source == 'none' %}open{% endif %}><summary>{{ 'Record its export date' if u.source == 'none' else 'Record it again' }}</summary>
+          <form method="post" action="{{ base }}/export-date" class="form-grid">
+            <input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="upload_pk" value="{{ u.upload.id }}">
+            <div class="form-group"><label for="g-ed-{{ u.upload.id }}">Export date</label><input id="g-ed-{{ u.upload.id }}" type="date" name="export_date" value="{{ form.get('export_date', '') if mine else '' }}"></div>
+            <div class="form-group"><label><input type="checkbox" name="unknown" value="1" {{ 'checked' if mine and form.get('unknown') }}> Unknown</label></div>
+            <div class="form-group form-full"><label for="g-eb-{{ u.upload.id }}">How you know (or why it is unknown), at least 15 characters</label><input id="g-eb-{{ u.upload.id }}" type="text" name="basis" maxlength="500" value="{{ form.get('basis', '') if mine else '' }}"></div>
+            <div class="form-actions"><button class="btn btn-secondary btn-sm" type="submit">Record</button></div>
+          </form></details>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if s.n == 3 %}{% set pu = s.purchases %}
+    <div class="prep-item">
+      <div>{{ pu.all | length }} purchase(s) dated in {{ p.label }} · <strong>{{ pu.pending | length }} pending review</strong> · {{ pu.no_receipt | length }} without a receipt</div>
+      <div style="margin-top:6px;"><a class="btn btn-secondary btn-sm" href="/review/?month={{ month_key }}">Review {{ p.label }} purchases</a></div>
+      <div class="form-hint">Purchases still pending at sign-off go to the CPA as open items.</div>
+    </div>
+    {% endif %}
+
+    {% if s.n == 4 %}{% set ex = g.exceptions %}
+    <div class="prep-item">
+      <div><strong>{{ ex.undecided | length }}</strong> Frazer entr{{ 'y' if ex.undecided | length == 1 else 'ies' }} a later export no longer lists, not decided{% if ex.undecided %} · <a href="#figures" id="prep-decide">Decide them</a>{% endif %}</div>
+      <div><strong>{{ ex.revised | length }}</strong> Frazer entr{{ 'y' if ex.revised | length == 1 else 'ies' }} differing between uploads (left out of the totals; listed for the CPA)</div>
+    </div>
+    <div class="prep-item" id="prep-signoff">
+      <strong>Preparation sign-off</strong>
+      <div class="form-hint">Policy: {{ g.policies[0].text }}{% if not g.policies[0].explicit %} (default; nothing saved){% endif %}.</div>
+      {% set so = g.signoff %}
+      {% if so.signed %}
+        <div style="margin-top:4px;"><span class="prep-st done">Signed off</span> by {{ so.by.display_name or so.by.username }}, {{ so.at | mrlocal }} <span class="form-hint">(the sign-off as recorded then)</span>.</div>
+        <div><strong>{{ so.disclosure }}</strong></div>
+        {% if so.note and so.note != so.disclosure %}<div class="form-hint">{{ so.note }}</div>{% endif %}
+        <div class="form-hint">This signs off the preparation only. It is not a reconciliation and not a close.</div>
+        {% if so.changes %}<div class="alert alert-error" style="margin-top:6px;padding:6px 10px;" id="prep-changes"><strong>Changed since sign-off ({{ so.changes | length }})</strong> — the page and workbook show current data, which differs from what was signed:
+          <ul style="margin:4px 0 0 18px;font-size:13px;">{% for c in so.changes[:20] %}<li>{{ c.at | mrlocal }} · {{ c.who }} · {{ c.what }}</li>{% endfor %}{% if so.changes | length > 20 %}<li>and {{ so.changes | length - 20 }} more (all are in the workbook)</li>{% endif %}</ul>
+          <div class="form-hint" style="margin-top:4px;">To sign off what is there now, withdraw this sign-off with a reason and sign again. The original stays in the history.</div></div>
+        {% else %}<div class="form-hint" id="prep-changes">No changes detected since sign-off.</div>{% endif %}
+        <details class="form-hint"><summary>What can and cannot be detected</summary>{{ so.limits }}</details>
+        <details><summary>Withdraw the sign-off</summary>
+          <form method="post" action="{{ base }}/signoff" class="form-grid"><input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="kind" value="clear">
+            <div class="form-group form-full"><label for="g-wd">Why (at least 15 characters)</label><input id="g-wd" type="text" name="note" maxlength="300"></div>
+            <div class="form-actions"><button class="btn btn-secondary btn-sm" type="submit">Withdraw</button></div></form></details>
+      {% else %}
+        {% if so.withdrawn %}<div style="margin-top:4px;"><strong>Not signed off.</strong> The sign-off by {{ so.withdrawn.signed_by.display_name or so.withdrawn.signed_by.username }} ({{ so.withdrawn.signed_at | mrlocal }}) was withdrawn by {{ so.withdrawn.by.display_name or so.withdrawn.by.username }} on {{ so.withdrawn.at | mrlocal }}: {{ so.withdrawn.reason }}</div>{% endif %}
+        {% if g.blockers %}<ul style="margin:4px 0 0 18px;font-size:13px;">{% for b in g.blockers %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+        {% if g.ready %}
+        {% if ex.count %}<div class="form-hint" style="margin-top:4px;">{{ ex.count }} open item(s) will go to the CPA on the workbook's open-exceptions tab.</div>{% endif %}
+        {% if not g.single_owner and so.confirm %}<div class="form-hint">Confirmed by {{ so.confirm.user.display_name or so.confirm.user.username }}, {{ so.confirm.created_at | mrlocal }}. A different administrator now signs off.</div>{% endif %}
+        <form method="post" action="{{ base }}/signoff" class="form-grid" style="margin-top:6px;">
+          <input type="hidden" name="month" value="{{ month_key }}">
+          <input type="hidden" name="kind" value="{{ 'confirm' if (not g.single_owner and not so.confirm) else 'signoff' }}">
+          {% if ex.count %}<div class="form-group form-full"><label><input type="checkbox" name="acknowledge" value="1" required> I understand {{ ex.count }} open item(s) go to the CPA as open exceptions</label></div>{% endif %}
+          <div class="form-group form-full"><label for="g-sn">Note (optional)</label><input id="g-sn" type="text" name="note" maxlength="300" value="{{ form.get('signoff_note', '') }}"></div>
+          {% if g.single_owner %}<div class="form-group form-full form-hint">Single-owner policy: your sign-off will say that independent review was not performed.</div>{% endif %}
+          <div class="form-actions"><button class="btn btn-primary btn-sm" type="submit">{% if g.single_owner %}Sign off preparation (single owner){% elif not so.confirm %}Confirm preparation (first administrator){% else %}Sign off preparation (second administrator){% endif %}</button></div>
+        </form>
+        {% endif %}
+      {% endif %}
+      {% if so.history %}<details style="margin-top:6px;" id="prep-signoff-history"><summary>Sign-off history ({{ so.history | length }})</summary>
+        <ul style="margin:4px 0 0 18px;font-size:13px;">{% for h in so.history %}<li>{{ h.at | mrlocal }} · {{ h.who }} · <strong>{{ h.what }}</strong>{% if h.why %} · {{ h.why }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+      <div style="margin-top:8px;"><a class="btn btn-secondary btn-sm" id="prep-workbook" href="{{ base }}/cpa-pack.xlsx?month={{ month_key }}">Download CPA workbook (.xlsx)</a>
+        <span class="form-hint">Seven tabs. Says whether it was signed off; open items are listed, not hidden.</span></div>
+    </div>
+    {% endif %}
+  </details>
+  {% endfor %}
+
+  <details class="prep-step" id="prep-policies" {% if fg == 'policies' %}open{% endif %}><summary><span>Preparation settings</span></summary>
+    {% for pz in g.policies %}
+    <div class="prep-item"><strong>{{ pz.label }}</strong>
+      <div>{{ pz.text }}{% if pz.row %} <span class="form-hint">· set by {{ pz.row.user.display_name or pz.row.user.username }}, {{ pz.row.created_at | mrlocal }}: {{ pz.row.reason }}</span>{% else %} <span class="form-hint">· default; nothing saved</span>{% endif %}</div>
+      <form method="post" action="{{ base }}/policies" class="form-grid">
+        <input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="policy_key" value="{{ pz.key }}">
+        <div class="form-group form-full"><label for="g-pv-{{ pz.key }}">Setting</label><select id="g-pv-{{ pz.key }}" name="value">{% for k, l in pz['values'].items() %}<option value="{{ k }}" {{ 'selected' if pz.value == k }}>{{ l }}</option>{% endfor %}</select></div>
+        <div class="form-group form-full"><label for="g-pr-{{ pz.key }}">Why (at least 15 characters)</label><input id="g-pr-{{ pz.key }}" type="text" name="reason" maxlength="500"></div>
+        <div class="form-actions"><button class="btn btn-secondary btn-sm" type="submit">Save setting</button></div>
+      </form></div>
+    {% endfor %}
+    <div class="form-hint">A setting changes only when an administrator saves it. It never changes because of how many administrators exist.</div>
+    {% if g.policy_history %}<ul style="margin:4px 0 0 18px;font-size:12.5px;">{% for h in g.policy_history %}<li>{{ h.created_at | mrlocal }} · {{ h.user.display_name or h.user.username }} · {{ h.policy_key }} = {{ h.value }} · {{ h.reason }}</li>{% endfor %}</ul>{% endif %}
+  </details>
+</div>
