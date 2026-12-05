@@ -28,7 +28,7 @@ class PartView:
     description: str
     outstanding: int
     expected: Optional[date]          # earliest expected delivery among its shipments, when one is recorded
-    in_hand: bool                     # bought in person; only waiting to be counted into a bin
+    in_hand: bool                     # bought in person; only waiting to be put away
     line_id: int = 0
 
 

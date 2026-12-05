@@ -75,7 +75,7 @@ class ShopOrderLine(Base):
     # Set when the line was created (or adopted) from the Purchases form. Unique: one purchase tracks at most one line this
     # way, so saving the purchase again can never add a second line (REQ-SO-14).
     source_purchase_id = Column(Integer, ForeignKey("purchases.id"), nullable=True, unique=True)
-    # "delivery": the part is on its way. "in_hand": the buyer already has it and only quantity and bin need confirming.
+    # "delivery": the part is on its way. "in_hand": the buyer already has it and only quantity and location need confirming.
     # Either way it counts as outstanding until the receiving step records it.
     fulfilment = Column(String(20), nullable=False, default="delivery")
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)

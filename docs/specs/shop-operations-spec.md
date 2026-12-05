@@ -9,7 +9,7 @@ recorded exactly as before.
 
 ## 1. Purpose
 
-Staff can see, per vehicle, which parts were ordered, which are still missing, and which shelf or bin holds the ones that
+Staff can see, per vehicle, which parts were ordered, which are still missing, and where (a shelf, a bin or inside the vehicle) the ones that
 arrived. It answers "can we work on this car yet, and where is the part?" It is not inventory valuation and not an expense
 record: money stays in Purchases.
 
@@ -95,7 +95,7 @@ separate entries. Staff think "I bought a part", once.
 | REQ-SO-13 | **One save.** On the purchase form, a PARTS category offers "list it in Parts" with two states: **Awaiting delivery** (preselected once the box is ticked) and **Already in hand**. Saving the purchase creates the outstanding parts line for the purchase's vehicle, on an order for the purchase's vendor that is linked to the purchase. Part description defaults to the purchase's Notes / Description; quantity defaults to 1. Tracking and expected date are added later in Parts |
 | REQ-SO-14 | **One line per purchase.** A purchase tracks at most one parts line (unique in the database). Saving the purchase again, or forging the tracking fields on an edit, never adds or alters a line. Tracking may be turned on later from a purchase that has none, while the purchase is still editable |
 | REQ-SO-15 | **The same purchase form sent twice records one purchase.** The Record Purchase form carries a one-time token (`purchases.submission_token`, unique). A repeat records nothing and shows the existing purchase, so no second transaction exists either |
-| REQ-SO-16 | **Already in hand** still goes through the receiving step: after the save the person is taken to it to confirm how many usable units they have and which shelf or bin. Until then the units count as outstanding, labelled "in hand, not put away", never "awaiting delivery" |
+| REQ-SO-16 | **Already in hand** still goes through the receiving step: after the save the person is taken to it to confirm how many usable units they have and where they went (a shelf, a bin or inside the vehicle, REQ-SO-24). Until then the units count as outstanding, labelled "in hand, not put away", never "awaiting delivery" |
 | REQ-SO-17 | **Link, don't duplicate.** With a vendor's order number that matches an order already entered in Parts for the same vendor: a line there for the same vehicle and the same part description (case-insensitive) is adopted by the purchase and keeps its own quantity and receipts; otherwise the new line joins that order. An order with no purchase link gets this purchase; an existing link is left alone |
 | REQ-SO-18 | **What stays out.** Tracking is refused, before anything is saved, for a non-PARTS category, for a Stock # that matches no vehicle on file, for a missing description or a quantity below 1. A parts purchase with tracking left off, and every ordinary expense, never reaches Parts. No vehicle is ever created by tracking |
 | REQ-SO-19 | **No accounting effect.** Tracking writes `shop_*` rows only. Purchase amount, category, unit link and the transaction are whatever the purchase form alone would have produced |

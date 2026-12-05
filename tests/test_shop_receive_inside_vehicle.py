@@ -206,3 +206,17 @@ def test_the_in_hand_button_says_location_not_bin(employee_client, db):
     assert "Confirm quantity and location" in employee_client.get(f"/shop/vehicles/{unit.id}").text
     assert "Confirm quantity and location" in employee_client.get(f"/purchases/{line.source_purchase_id}/edit").text
     assert "quantity and bin" not in employee_client.get(f"/shop/vehicles/{unit.id}").text
+
+
+def test_in_hand_wording_covers_the_vehicle_as_well_as_bins(employee_client, db):
+    """The wording around a part already in hand no longer says it only goes to a bin."""
+    unit = mkunit(db)
+    buy(employee_client, unit, parts_track="1", parts_status="in_hand", part_quantity="2")
+    assert mark(employee_client, unit).status_code == 303
+    flat = lambda html: re.sub(r"\s+", " ", html)
+    vehicle = flat(employee_client.get(f"/shop/vehicles/{unit.id}").text)
+    assert "where they went (a shelf, a bin or inside the vehicle)" in vehicle and "and which bin" not in vehicle
+    assert "in hand, not yet put away" in employee_client.get(HOME).text
+    assert "not yet counted into a bin" not in employee_client.get(HOME).text
+    form = flat(employee_client.get("/purchases/new").text)
+    assert "where they went: a shelf, a bin or inside the vehicle" in form and "which shelf or bin" not in form

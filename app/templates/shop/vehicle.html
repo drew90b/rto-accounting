@@ -38,7 +38,7 @@
     <p class="shop-ship">{{ n }} in shipment · {{ m.tracking(s) }} · {% if s.expected_date %}expected {{ m.when(s.expected_date) }}{% else %}no expected date{% endif %}</p>
   {% endfor %}
   {% set in_hand = line.fulfilment == 'in_hand' %}
-  {% if v.outstanding and in_hand %}<p class="shop-warn" id="state-{{ line.id }}">Already in hand: {{ v.outstanding }} not put away yet. Confirm how many and which bin.</p>
+  {% if v.outstanding and in_hand %}<p class="shop-warn" id="state-{{ line.id }}">Already in hand: {{ v.outstanding }} not put away yet. Confirm how many and where they went (a shelf, a bin or inside the vehicle).</p>
   {% elif v.outstanding %}<p class="shop-ship" id="state-{{ line.id }}"><strong>Awaiting delivery.</strong>{% if not v.shipments %} No tracking recorded yet.{% endif %}</p>{% endif %}
   {% if line.source_purchase %}<p class="form-hint">From purchase {{ line.source_purchase.purchase_id }}</p>{% endif %}
 

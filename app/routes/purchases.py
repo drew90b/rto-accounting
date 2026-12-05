@@ -320,7 +320,7 @@ async def create_purchase(
 
     db.commit()
     if part_line is not None and part_line.fulfilment == "in_hand" and shop_service.view_line(part_line).outstanding:
-        # Already in hand: go straight to the receiving step to confirm quantity and bin.
+        # Already in hand: go straight to the receiving step to confirm quantity and location.
         return RedirectResponse(
             url=f"/shop/lines/{part_line.id}/receive?msg=Purchase+recorded.+Now+confirm+how+many+you+have+and+where+you+put+them.",
             status_code=303)

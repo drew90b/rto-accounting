@@ -7,7 +7,7 @@
     <strong>Parts</strong>
     {% for p in c.parts %}
       <div class="shop-warn">{{ p.outstanding }} outstanding: {{ p.description }}
-        {% if p.in_hand %}<span class="form-hint">in hand, not yet counted into a bin</span>
+        {% if p.in_hand %}<span class="form-hint">in hand, not yet put away</span>
         {% elif p.expected %}<span class="form-hint">expected {{ p.expected.strftime('%b %-d') }}{% if p.expected < today %} (late){% endif %}</span>
         {% else %}<span class="form-hint">no arrival date recorded</span>{% endif %}</div>
     {% else %}<div class="form-hint">No parts outstanding.</div>{% endfor %}
