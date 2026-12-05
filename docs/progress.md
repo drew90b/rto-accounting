@@ -24,6 +24,7 @@ Update this file as work is completed.
 - **Owner decisions (2026-12-05):** PD-01 single-owner sign-off only when explicitly configured, recording the reviewer and that independent review was not performed; PD-02 one administrator may record Square or the floor-plan statement as not required, with a reason and an evidence reference where one exists; PD-03 missing-record issues end as Evidence received, Not required, or Missing — disclosed to CPA, and a disclosed gap stays visible in the app and the workbook.
 - **Migration `mp01`:** two new insert-only tables, `preparation_policy_settings` and `review_export_dates`. No existing table or row changes. Downgrade refuses while either holds rows.
 - **Tests:** 17 new (15 in `tests/test_guided_preparation.py`, 2 in `tests/test_monthly_review.py`); 7 existing Monthly Review tests changed, 4 for PD-03 (the old guarantees kept for issues PD-03 does not cover) and 3 for the new layout. Full suite 791 passed, 7 skipped.
+- **After sign-off (correction, same day):** "Changed since sign-off" with when/who/what and stated detection limits, sign-off and withdrawal history, a summary kept in the sign-off record, earlier disclosures shown with their current status, and "Figures as of <generation time>" on every workbook tab. No migration. 6 new tests in `tests/test_after_signoff.py`; full suite 797 passed, 7 skipped.
 
 ### 2026-12-05 — Receiving option "Inside the intended vehicle" (branch `feature/shop-receive-in-vehicle`; not merged, not deployed)
 

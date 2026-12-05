@@ -28,6 +28,11 @@
     <span class="prep-pill waiting">Waiting on a date {{ g.counts.waiting }}</span>
     <span class="prep-pill cpa">Held open for the CPA {{ g.counts.cpa }}</span>
   </div>
+  {% set so0 = g.signoff %}
+  {% if so0.signed %}<div class="prep-next" style="border-left-color:{{ '#b45309' if so0.changes else '#16a34a' }};background:{{ '#fffbeb' if so0.changes else '#f0fdf4' }};" id="prep-signed-banner">
+    <strong>Signed off</strong> by {{ so0.by.display_name or so0.by.username }}, {{ so0.at | mrlocal }}.
+    {% if so0.changes %}<strong>Changed since sign-off: {{ so0.changes | length }} change{{ '' if so0.changes | length == 1 else 's' }}.</strong> What you see below is current data, not what was signed. <a href="#prep-signoff" onclick="document.getElementById('prep-step-4').open=true">See the changes</a>{% else %}No changes detected since sign-off.{% endif %}</div>
+  {% elif so0.withdrawn %}<div class="prep-next" style="border-left-color:#6b7280;background:#f9fafb;" id="prep-signed-banner"><strong>Not signed off.</strong> The sign-off by {{ so0.withdrawn.signed_by.display_name or so0.withdrawn.signed_by.username }} ({{ so0.withdrawn.signed_at | mrlocal }}) was withdrawn by {{ so0.withdrawn.by.display_name or so0.withdrawn.by.username }} on {{ so0.withdrawn.at | mrlocal }}: {{ so0.withdrawn.reason }}</div>{% endif %}
   <div class="prep-next"><strong>Next:</strong> {{ g.next.text }}
     <div style="margin-top:4px;"><a class="btn btn-primary btn-sm" id="prep-go" href="{{ g.next.href }}">Go to next action</a></div></div>
 
@@ -47,7 +52,7 @@
     <div class="prep-item" id="prep-item-{{ it.key }}">
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><strong>{{ it.label }}</strong><span class="prep-st {{ it.state }}">{{ it.status_text }}</span></div>
       <div class="form-hint">{{ it.detail }}{% if it.still %} · Still needed: {{ it.still }}{% endif %}</div>
-      {% for d_ in it.disclosures %}{% if d_.event %}<div class="form-hint"><strong>Disclosed to the CPA</strong> by {{ d_.event.user.display_name or d_.event.user.username }}, {{ d_.event.created_at | mrlocal }}: {{ d_.event.body }}. The record is still missing.</div>{% endif %}{% endfor %}
+      {% for d_ in it.disclosures %}<div class="form-hint"><strong>Disclosed to the CPA</strong> by {{ d_.by.display_name or d_.by.username }}, {{ d_.at | mrlocal }}: {{ d_.note }} · <strong>Now:</strong> {{ d_.now }}{% if d_.open %}. The record is still missing.{% endif %}</div>{% endfor %}
       {% if it.state != 'done' %}
         {% if it.key.startswith('frazer') %}<div style="margin-top:4px;"><a href="/finance/frazer/">Upload in Frazer Intake</a></div>{% endif %}
         {% if it.manual %}
@@ -136,15 +141,21 @@
       <div class="form-hint">Policy: {{ g.policies[0].text }}{% if not g.policies[0].explicit %} (default; nothing saved){% endif %}.</div>
       {% set so = g.signoff %}
       {% if so.signed %}
-        <div style="margin-top:4px;"><span class="prep-st done">Signed off</span> by {{ so.by.display_name or so.by.username }}, {{ so.at | mrlocal }}.</div>
+        <div style="margin-top:4px;"><span class="prep-st done">Signed off</span> by {{ so.by.display_name or so.by.username }}, {{ so.at | mrlocal }} <span class="form-hint">(the sign-off as recorded then)</span>.</div>
         <div><strong>{{ so.disclosure }}</strong></div>
         {% if so.note and so.note != so.disclosure %}<div class="form-hint">{{ so.note }}</div>{% endif %}
         <div class="form-hint">This signs off the preparation only. It is not a reconciliation and not a close.</div>
+        {% if so.changes %}<div class="alert alert-error" style="margin-top:6px;padding:6px 10px;" id="prep-changes"><strong>Changed since sign-off ({{ so.changes | length }})</strong> — the page and workbook show current data, which differs from what was signed:
+          <ul style="margin:4px 0 0 18px;font-size:13px;">{% for c in so.changes[:20] %}<li>{{ c.at | mrlocal }} · {{ c.who }} · {{ c.what }}</li>{% endfor %}{% if so.changes | length > 20 %}<li>and {{ so.changes | length - 20 }} more (all are in the workbook)</li>{% endif %}</ul>
+          <div class="form-hint" style="margin-top:4px;">To sign off what is there now, withdraw this sign-off with a reason and sign again. The original stays in the history.</div></div>
+        {% else %}<div class="form-hint" id="prep-changes">No changes detected since sign-off.</div>{% endif %}
+        <details class="form-hint"><summary>What can and cannot be detected</summary>{{ so.limits }}</details>
         <details><summary>Withdraw the sign-off</summary>
           <form method="post" action="{{ base }}/signoff" class="form-grid"><input type="hidden" name="month" value="{{ month_key }}"><input type="hidden" name="kind" value="clear">
             <div class="form-group form-full"><label for="g-wd">Why (at least 15 characters)</label><input id="g-wd" type="text" name="note" maxlength="300"></div>
             <div class="form-actions"><button class="btn btn-secondary btn-sm" type="submit">Withdraw</button></div></form></details>
       {% else %}
+        {% if so.withdrawn %}<div style="margin-top:4px;"><strong>Not signed off.</strong> The sign-off by {{ so.withdrawn.signed_by.display_name or so.withdrawn.signed_by.username }} ({{ so.withdrawn.signed_at | mrlocal }}) was withdrawn by {{ so.withdrawn.by.display_name or so.withdrawn.by.username }} on {{ so.withdrawn.at | mrlocal }}: {{ so.withdrawn.reason }}</div>{% endif %}
         {% if g.blockers %}<ul style="margin:4px 0 0 18px;font-size:13px;">{% for b in g.blockers %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
         {% if g.ready %}
         {% if ex.count %}<div class="form-hint" style="margin-top:4px;">{{ ex.count }} open item(s) will go to the CPA on the workbook's open-exceptions tab.</div>{% endif %}
@@ -159,6 +170,8 @@
         </form>
         {% endif %}
       {% endif %}
+      {% if so.history %}<details style="margin-top:6px;" id="prep-signoff-history"><summary>Sign-off history ({{ so.history | length }})</summary>
+        <ul style="margin:4px 0 0 18px;font-size:13px;">{% for h in so.history %}<li>{{ h.at | mrlocal }} · {{ h.who }} · <strong>{{ h.what }}</strong>{% if h.why %} · {{ h.why }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
       <div style="margin-top:8px;"><a class="btn btn-secondary btn-sm" id="prep-workbook" href="{{ base }}/cpa-pack.xlsx?month={{ month_key }}">Download CPA workbook (.xlsx)</a>
         <span class="form-hint">Seven tabs. Says whether it was signed off; open items are listed, not hidden.</span></div>
     </div>

@@ -19,7 +19,13 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.monthly_review import ReviewIssue, ReviewStepMark
+from app.models.frazer_intake import FrazerUpload, FrazerUploadNote
+from app.models.monthly_review import (
+    ReviewEntryDecision, ReviewExportDate, ReviewIssue, ReviewIssueEvent, ReviewSourceRecord, ReviewStepMark,
+)
+from app.models.purchase import Purchase
+from app.models.purchase_event import PurchaseEvent
+from app.models.transaction import Transaction
 from app.models.user import User
 from app.services import business_calendar as bc
 from app.services import monthly_review_service as svc
@@ -128,13 +134,7 @@ def _row_item(row: dict, issues: list, period, today: date) -> dict:
         text = "Missing — disclosed to CPA"
     elif state == "waiting" and st != "not_due":
         text += " · month not ended"
-    discl, seen = [], set()
-    for i in disclosed:                                        # one line per distinct disclosure (payroll has one issue per Friday)
-        ev = _disclosure(i)
-        k = (ev.user_id, ev.body) if ev else None
-        if k not in seen:
-            seen.add(k)
-            discl.append({"issue": i, "event": ev})
+    discl = disclosure_history(row["key"], issues)
     return {"key": row["key"], "label": PLAIN.get(row["key"], row["label"]), "state": state, "status_text": text,
             "detail": row["coverage"], "still": row["outstanding"] if st not in ("received", "not_required") else "",
             "manual": row["manual"], "issues": open_gap, "disclosures": discl, "row": row,
@@ -160,14 +160,144 @@ def signoff_state(db: Session, month: date) -> dict:
         latest[m.kind] = m
     cur = {k: (m if m.action == "set" else None) for k, m in latest.items()}
     single, signoff, confirm = cur.get("single_signoff"), cur.get("signoff"), cur.get("confirm")
-    out = {"history": list(reversed(marks)), "confirm": confirm, "signed": False, "by": None, "at": None, "kind": None, "note": "",
-           "disclosure": ""}
+    out = {"history": [_history_row(m) for m in reversed(marks)], "confirm": confirm, "signed": False, "by": None, "at": None,
+           "kind": None, "note": "", "disclosure": "", "withdrawn": None}
     if single is not None and (signoff is None or single.id > signoff.id):
         out.update(signed=True, by=single.user, at=single.created_at, kind="single_owner", note=single.note, disclosure=pol.SINGLE_OWNER_DISCLOSURE)
     elif signoff is not None and confirm is not None and confirm.user_id != signoff.user_id:
         out.update(signed=True, by=signoff.user, at=signoff.created_at, kind="two_person", note=signoff.note,
                    disclosure=f"Confirmed by {svc.user_name(confirm.user)} and signed off by {svc.user_name(signoff.user)}.")
+    if not out["signed"]:
+        last_set = next((m for m in reversed(marks) if m.kind in ("signoff", "single_signoff") and m.action == "set"), None)
+        if last_set is not None:
+            clr = next((m for m in marks if m.id > last_set.id and m.kind == last_set.kind and m.action == "clear"), None)
+            if clr is not None:
+                out["withdrawn"] = {"signed_by": last_set.user, "signed_at": last_set.created_at, "by": clr.user, "at": clr.created_at,
+                                    "reason": clr.note}
     return out
+
+
+HISTORY_LABEL = {("confirm", "set"): "Confirmed preparation (first administrator)", ("signoff", "set"): "Signed off (second administrator)",
+                 ("single_signoff", "set"): "Signed off (single owner)", ("confirm", "clear"): "Confirmation withdrawn",
+                 ("signoff", "clear"): "Sign-off withdrawn", ("single_signoff", "clear"): "Sign-off withdrawn"}
+
+
+def _history_row(m: ReviewStepMark) -> dict:
+    return {"what": HISTORY_LABEL.get((m.kind, m.action), f"{m.kind} {m.action}"), "who": svc.user_name(m.user), "at": m.created_at,
+            "why": m.note, "action": m.action}
+
+
+# --- what changed after the sign-off ------------------------------------------------------------------------------------------
+
+CHANGE_LIMITS = ("Changes are found from records that carry a time: outside-record entries, issue history, Frazer entry decisions, "
+                 "supplied export dates, Frazer uploads and upload notes, purchase history (who changed what), and the last-changed "
+                 "time of non-purchase transactions. Not detectable: who edited a non-purchase transaction or what changed in it; a "
+                 "non-purchase transaction whose date was moved out of this month; changes to vendor or unit details shown in the "
+                 "workbook; anything removed or edited directly in the database. The app has no delete for purchases or transactions.")
+
+
+def _in(period, d) -> bool:
+    return d is not None and period.start <= d <= period.end
+
+
+def _date(v):
+    if v is None or hasattr(v, "year"):
+        return v.date() if hasattr(v, "hour") else v
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+def changes_since(db: Session, period, since: datetime) -> list:
+    """Everything recorded for this month after `since`, newest first: [{at, who, what}]. Read-only."""
+    out = []
+
+    def add(at, who, what):
+        out.append({"at": at, "who": who, "what": what})
+
+    for r in db.query(ReviewSourceRecord).filter(ReviewSourceRecord.month == period.month, ReviewSourceRecord.created_at > since):
+        st = {"received": "recorded as received", "not_required": "proposed as not required",
+              "not_required_confirmed": "confirmed as not required", "not_required_admin": "recorded as not required"}.get(r.status, r.status)
+        add(r.created_at, svc.user_name(r.user), f"{PLAIN.get(r.source_key, r.source_key)} {st}"
+            + (f" (pay date {r.period_label})" if r.period_label else ""))
+    for e in (db.query(ReviewIssueEvent).join(ReviewIssue, ReviewIssue.id == ReviewIssueEvent.issue_pk)
+              .filter(ReviewIssue.month == period.month, ReviewIssueEvent.created_at > since, ReviewIssueEvent.event_type != "evidence")):
+        i = e.issue
+        what = {"status": f"status {e.from_value} → {e.to_value}", "outcome": f"closed: {e.to_value}", "created": "raised",
+                "returned": "condition came back", "cleared": "condition no longer detected", "assigned": f"assigned to {e.to_value}",
+                "due_date": f"due date {e.from_value} → {e.to_value}", "decision": f"decision: {e.to_value}"}.get(e.event_type, e.event_type)
+        add(e.created_at, svc.user_name(e.user) if e.user_id else "the app", f"Issue {i.issue_id} ({i.title[:70]}): {what}")
+    for d in db.query(ReviewEntryDecision).filter(ReviewEntryDecision.created_at > since):
+        if _in(period, d.entry_date):
+            add(d.created_at, svc.user_name(d.user), f"Frazer entry {d.identity}: decided to {d.choice}")
+    sup_hist = {}
+    for r in db.query(ReviewExportDate).order_by(ReviewExportDate.id):
+        prior = sup_hist.setdefault(r.upload_id, [])
+        if r.created_at > since and (_in(period, r.export_date) or any(_in(period, x.export_date) for x in prior)):
+            u = db.get(FrazerUpload, r.upload_id)
+            add(r.created_at, svc.user_name(r.user), f"{u.upload_id}: export date {'set to ' + r.export_date.isoformat() if r.export_date else 'stated as Unknown'}")
+        prior.append(r)
+    sup = svc.supplied_dates(db)
+    for u in db.query(FrazerUpload).filter(FrazerUpload.uploaded_at > since):
+        if u.export_type == svc.fp.PAYMENTS:
+            s_, e_, _ = svc._declared_interval(u)
+            rel = bool(s_ and e_ and not (e_ < period.start or s_ > period.end))
+        else:
+            d_, src = svc.effective_date(u, sup)
+            rel = _in(period, d_) or src in ("none", "unknown")
+        if rel:
+            add(u.uploaded_at, svc.user_name(u.uploaded_by) if getattr(u, "uploaded_by", None) else "an upload",
+                f"Frazer upload {u.upload_id} ({u.original_filename})" + ("; it has no export date, so it may belong to this month" if
+                                                                        u.export_type != svc.fp.PAYMENTS and not svc.effective_date(u, sup)[0] else ""))
+    for n in db.query(FrazerUploadNote).filter(FrazerUploadNote.created_at > since):
+        u = n.upload
+        s_, e_, _ = svc._declared_interval(u) if u.export_type == svc.fp.PAYMENTS else (svc.effective_date(u, sup)[0],) * 2 + (None,)
+        if s_ and e_ and not (e_ < period.start or s_ > period.end):
+            add(n.created_at, svc.user_name(n.created_by), f"Note added to Frazer upload {u.upload_id}")
+    for ev in db.query(PurchaseEvent).filter(PurchaseEvent.created_at > since).order_by(PurchaseEvent.id):
+        p = db.get(Purchase, ev.purchase_id)
+        moved = (ev.changes or {}).get("purchase_date")
+        dates = {_date(p.purchase_date)} | ({_date(x) for x in moved} if isinstance(moved, (list, tuple)) else set())
+        if any(_in(period, d) for d in dates):
+            act = getattr(ev.action, "value", ev.action)
+            fields = ", ".join(sorted((ev.changes or {}).keys())) if act == "edited" and ev.changes else ""
+            add(ev.created_at, svc.user_name(ev.user) if ev.user_id else "", f"Purchase {p.purchase_id or p.id} {act}"
+                + (f" ({fields})" if fields else "") + (" — moved into or out of this month" if moved else ""))
+    owned = {i for (i,) in db.query(Purchase.transaction_id).filter(Purchase.transaction_id.isnot(None))}
+    for t in db.query(Transaction).filter(Transaction.transaction_date >= period.start, Transaction.transaction_date <= period.end):
+        if t.id in owned:
+            continue
+        if t.created_at and t.created_at > since:
+            add(t.created_at, "unknown", f"Transaction {t.transaction_id or t.id} added")
+        elif t.updated_at and t.updated_at > since:
+            add(t.updated_at, "unknown", f"Transaction {t.transaction_id or t.id} changed (what changed is not recorded)")
+    out.sort(key=lambda c: c["at"], reverse=True)
+    return out
+
+
+def disclosure_history(row_key: str, issues: list) -> list:
+    """Every disclosure ever made for this record, with what happened since: still missing, or later satisfied."""
+    out = []
+    for i in _row_issues(row_key, issues):
+        for idx, e in enumerate(i.events or []):
+            if e.event_type == "status" and e.to_value == svc.STATUS_LABEL["disclosed"]:
+                after = [x for x in i.events[idx + 1:] if x.event_type in ("outcome", "status", "returned")]
+                end = after[0] if after else None
+                if end is None:
+                    now = "Still missing (disclosed to the CPA)"
+                elif end.event_type == "outcome":
+                    now = f"Later satisfied: {end.to_value}, {end.created_at:%Y-%m-%d}"
+                else:
+                    now = f"Disclosure ended: {end.to_value or end.event_type}, {end.created_at:%Y-%m-%d}"
+                out.append({"by": e.user, "at": e.created_at, "note": e.body, "now": now, "open": end is None, "issue": i})
+    seen, uniq = set(), []
+    for d in out:                                               # payroll: one issue per Friday, often the same note
+        k = (d["by"].id if d["by"] else None, d["note"], d["now"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(d)
+    return uniq
 
 
 def _purchases_detail(db: Session, period) -> dict:
@@ -194,6 +324,8 @@ def build_guide(db: Session, data: dict) -> dict:
     pur = data["purchases_detail"]
     exc = open_exceptions(data)
     so = signoff_state(db, period.month)
+    so["changes"] = changes_since(db, period, so["at"]) if so["signed"] else []
+    so["limits"] = CHANGE_LIMITS
     record_items = items1 + items2
     blockers = []
     if today <= period.end:
@@ -321,16 +453,29 @@ def record_signoff(db: Session, user: User, month: date, today: date, *, kind: s
         m = ReviewStepMark(month=month, step_key=PREP, kind="confirm", action="set", note=note, user_id=user.id, created_at=now)
     elif single:
         m = ReviewStepMark(month=month, step_key=PREP, kind="single_signoff", action="set",
-                           note=pol.SINGLE_OWNER_DISCLOSURE + (" " + note if note else ""), user_id=user.id, created_at=now)
+                           note=pol.SINGLE_OWNER_DISCLOSURE + (" " + note if note else "") + _frozen(g), user_id=user.id, created_at=now)
     else:
         if so["confirm"] is None:
             raise PrepError("Two-person policy: one administrator confirms the preparation first, then a different administrator signs off.")
         if so["confirm"].user_id == user.id:
             raise PrepError("A different administrator must sign off: the person who confirmed cannot.")
-        m = ReviewStepMark(month=month, step_key=PREP, kind="signoff", action="set", note=note, user_id=user.id, created_at=now)
+        m = ReviewStepMark(month=month, step_key=PREP, kind="signoff", action="set", note=(note + _frozen(g)).strip(), user_id=user.id,
+                           created_at=now)
     db.add(m)
     db.flush()
     return m
+
+
+FROZEN = " At sign-off: "
+
+
+def _frozen(g: dict) -> str:
+    """A plain summary of the month as it stood when signed, kept in the sign-off record itself."""
+    items = [it for s in g["steps"] if s["n"] in (1, 2) for it in s["items"]]
+    done = sum(1 for i in items if i["state"] == "done")
+    cpa = sum(1 for i in items if i["state"] == "cpa")
+    return (f"{FROZEN}{done} record(s) received or not required, {cpa} missing and disclosed to the CPA, "
+            f"{g['exceptions']['count']} other open item(s).")
 
 
 def _current(db: Session, month: date, kind: str) -> Optional[ReviewStepMark]:
