@@ -18,6 +18,11 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-06 — CPA workbook: undated snapshots not shown as a month's evidence (deployed 2026-12-06 in v0.4.1)
+
+- **What:** tab 6 of the CPA workbook listed a Frazer upload with no supported export date in every month's snapshot table (benchmark C-09C). It now lists only snapshots dated in the month; an undated or Unknown upload appears in a separate "not assigned to any month and not counted" section, and the upload is never changed. A supplied export date attributes it to that month only. No migration.
+- **Tests:** 3 new in `tests/test_undated_snapshot_months.py`; full suite 819 passed, 7 skipped.
+
 ### 2026-12-05 — Guided Monthly Preparation, Slice 1a (deployed 2026-12-05 in v0.4.0)
 
 - **What:** a guided preparation card at the top of Monthly Review (four plain-language steps, one next action, "Not reconciled · Not closed"), explicit preparation policies, three outcomes for missing-record issues, supplied export dates for undated snapshots, a preparation sign-off, a 7-tab CPA workbook, and a month filter on the purchase review queue. Details in `docs/monthly_review.md`, "Guided preparation".

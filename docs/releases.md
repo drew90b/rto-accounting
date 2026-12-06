@@ -43,6 +43,48 @@ Then add a row to the table and a section below, in the same commit as the next 
 | [`v0.2.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.2.0) | 2026-11-16 | fh02 | Frazer Export Helper; Monthly Review flags transactions missing from a later export and records a reviewer's decision (row added with v0.3.0; the full notes are on the release page) |
 | [`v0.3.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.3.0) | 2026-12-05 | so04 | Parts, Shop Readiness, paged Transactions list, Unit Cash Trace; employees can open Parts and Shop Readiness; repeat protection on Record Purchase |
 | [`v0.4.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.4.0) | 2026-12-05 | mp01 | Guided Monthly Preparation (Slice 1a): guided card, preparation settings (off by default), three outcomes for missing records, sign-off with change tracking, CPA workbook; Stage 1 audit fixes |
+| [`v0.4.1`](https://github.com/drew90b/rto-accounting/releases/tag/v0.4.1) | 2026-12-06 | mp01 | CPA workbook fix: an undated Frazer snapshot is listed as not assigned to any month instead of as the month's evidence |
+
+## v0.4.1 (2026-12-06)
+
+**CPA workbook fix: an undated Frazer snapshot is no longer shown as a month's evidence.** It names the application as deployed on ubuntu-dev on 2026-12-06, at commit `2f913db24eb4bd7f9c657e91e54fbdf3503869f9`, with Alembic revision `mp01` (unchanged). This is a PATCH release: one bug fix, no migration, no change to what users can do.
+
+### What changed in this release (since `v0.4.0`)
+
+- **CPA workbook, tab 6 (Snapshots and evidence):** in v0.4.0 a Frazer upload with no supported export date was listed in every month's snapshot table, so it looked like evidence for that month. The table now holds only snapshots dated in the month and says so when there are none. An upload with no supported date, or one recorded as Unknown, appears only in a separate section: "not assigned to any month and not counted". The upload itself is never changed.
+- **When an export date is recorded** (who, when and on what basis, as in v0.4.0), the upload is attributed to that month only.
+- Monthly Review already did not count an undated upload toward a month's record; that is unchanged and is now covered by tests.
+
+### Schema (Alembic)
+
+No migration. The schema stays at `mp01`.
+
+### Access
+
+No change. The workbook is administrator-only. A signed-out visitor is sent to sign-in (checked after deployment).
+
+### Data effect (counts only)
+
+None. Every table had the same rows and contents before and after a read-only build of the workbooks (1,022 purchases, 1,026 transactions, 159 vehicles, 9 documents). Every Frazer upload has an export date, so the new "not assigned" section does not appear for current data. Both preparation settings stay at their defaults.
+
+### Validation
+
+- **Full automated suite:** 819 passed and 7 skipped (opt-in PostgreSQL tests), in random order. Three new tests cover November and December with an undated upload, an upload recorded as Unknown, and a supplied date attributing the upload to December only.
+- **Browser acceptance:** the same 66 checks as v0.4.0, on disposable PostgreSQL with synthetic accounts, all passed on this commit.
+- **Before deploying:** a restore-verified backup.
+- **After deploying:** `/login` answered 200, every protected page (including the workbook download) sent a signed-out visitor to sign-in, the service journal was clean, and November and December workbooks built from current data in a read-only transaction changed nothing.
+
+### Deployment status
+
+Deployed to ubuntu-dev on 2026-12-06: `main` was fast-forwarded from `d266825` to `2f913db`, and `rto-web` was restarted through systemd at 01:32:13 UTC. The tag is on the documentation commit that follows; the running code is identical to it.
+
+### Rollback
+
+Return to `v0.4.0` code and restart. No schema step is needed.
+
+### Still open
+
+Unchanged from v0.4.0.
 
 ## v0.4.0 (2026-12-05)
 
