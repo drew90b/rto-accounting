@@ -499,8 +499,8 @@ def stock_link_issue(purchase: Purchase) -> Optional[str]:
                 + "; ".join(f"{unit_label(u)} by {m.how(u)}" for u in m.candidates)
                 + f"), {not_counted} Type the unit number of the right one.")
     if m is not None and m.unit is not None:
-        return (f'Stock number "{sn}" matches {unit_label(m.unit)} by its {m.how(m.unit)}, but this purchase has not '
-                f"been linked to it yet, {not_counted} Confirm the link if that is the right vehicle.")
+        return (f'Stock number "{sn}" matches {unit_label(m.unit)} by its {m.how(m.unit)}. This purchase is not linked '
+                "to it yet, so its cost is not counted on any vehicle. Confirm the link if that is the right vehicle.")
     return f'Stock number "{sn}" does not match any vehicle on file, {not_counted}'
 
 

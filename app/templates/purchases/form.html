@@ -240,7 +240,8 @@
         <div id="stock-match" class="form-hint" aria-live="polite" style="font-weight:600;"></div>
         <span class="form-hint">
           {% if purchase and purchase.unit %}Linked to {{ purchase.unit.unit_id }}{% if purchase.unit.year or purchase.unit.make or purchase.unit.model %} · {{ purchase.unit.year or '' }} {{ purchase.unit.make or '' }} {{ purchase.unit.model or '' }}{% endif %}.
-          {% elif purchase and link_issue %}Matches no vehicle: not linked.
+          {% elif purchase and link_candidate %}Not linked yet: confirm the vehicle above.
+          {% elif purchase and link_issue %}Not linked to a vehicle: see above.
           {% else %}If it exactly matches a unit number, full VIN or a vehicle's acquisition stock number, this purchase links to it, and the vehicle is shown here before you save. If it matches nothing, the purchase is saved unlinked and flagged until corrected. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
         </span>
       </div>

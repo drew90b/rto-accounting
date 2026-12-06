@@ -272,7 +272,7 @@ Employee-facing purchase submission. Every purchase has one linked `transactions
 
 **General-expense categories:** `general_expense_car`, `general_expense_golf_cart`, `general_expense_shared`, `general_expense_unsure`. They never create or link a unit. Business line is derived from the category: `car`, `golf_cart`, `shared`, `unallocated` respectively.
 
-**Stock number rule:** units have no stock-number column. A purchase links by exact `units.unit_id` or `units.vin_serial` match. A vehicle category (`auction_car_rto`, `auction_car_flip`, `auction_golf_cart_flip`) with no match always creates a new unit.
+**Stock number rule:** units have no stock-number column. A non-vehicle purchase links by an exact match to one unit's `units.unit_id`, `units.vin_serial`, or the `stock_number` of that unit's own vehicle (`auction_*`) purchase (owner decision 2026-12-06); if more than one unit qualifies, nothing links. An unresolved stock number is flagged and blocks review; an administrator's "kept unlinked" decision is a `purchase_events` row with action `kept_unlinked`. A vehicle purchase still resolves by `units.unit_id` or `units.vin_serial` only. A vehicle category (`auction_car_rto`, `auction_car_flip`, `auction_golf_cart_flip`) with no match always creates a new unit.
 
 ---
 

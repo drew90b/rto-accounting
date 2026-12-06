@@ -18,6 +18,12 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-06 — Purchases: a stock number links only to the vehicle it exactly identifies (not yet deployed)
+
+- **Why:** a parts purchase typed against "U-002" for U-0002 saved unlinked under "Purchase recorded", could be marked reviewed, and left the vehicle's Unit Cash Trace short (benchmark C-01D).
+- **What:** exact matching on unit number, full VIN, or the vehicle's own acquisition stock number (owner decision 2026-12-06); several qualifying vehicles link nothing; the form previews the vehicle before saving; an unresolved stock number is saved as typed, shown as not linked, flagged, and blocks Reviewed until corrected, confirmed, or kept unlinked by an administrator with a reason; a refused save keeps everything typed. No migration.
+- **Tests:** 12 in `tests/test_purchase_stock_link.py`; refusal tests updated for the kept-input form. Browser and PostgreSQL acceptance on a disposable database, phone and desktop: 43 checks.
+
 ### 2026-12-06 — CPA workbook: undated snapshots not shown as a month's evidence (deployed 2026-12-06 in v0.4.1)
 
 - **What:** tab 6 of the CPA workbook listed a Frazer upload with no supported export date in every month's snapshot table (benchmark C-09C). It now lists only snapshots dated in the month; an undated or Unknown upload appears in a separate "not assigned to any month and not counted" section, and the upload is never changed. A supplied export date attributes it to that month only. No migration.
