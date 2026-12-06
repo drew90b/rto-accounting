@@ -18,6 +18,13 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-06 — Units: a VIN already on another unit is refused (not yet deployed)
+
+- **Why:** one car must be one unit, or its costs split. On the manual unit form, an exact repeated VIN crashed the save (losing what was typed), and the same VIN in other capitals or with spaces was accepted as a second car, because the database's uniqueness check is case-sensitive.
+- **What:** adding a unit, or changing a unit's VIN, to a VIN already on another unit (ignoring case and surrounding spaces) is refused. The message names the existing unit and links to it, and the form is shown again with everything typed. Nothing is merged or changed on the existing unit. Surrounding spaces are trimmed from a saved VIN. Salvaged in part from the unmerged fleet-honesty work (REQ-FH-12). No migration.
+- **Data:** live data (read-only, 2026-12-06) has 5 units with a VIN, no duplicates in any case or spacing, and none with surrounding spaces.
+- **Tests:** 3 new in `tests/test_unit_vin_guard.py`; full suite 839 passed, 9 skipped. The lookup was checked on PostgreSQL.
+
 ### 2026-12-06 — Enum columns declared as the varchar the migrations built (known defect since v0.3.0; not yet deployed)
 
 - **Why:** 27 model columns declared native PostgreSQL enums, but every migration built them as varchar. Saving two or more rows of the same model in one flush (for example several units, purchases or transactions in one save) failed on a migrated database with `type "unittype" does not exist`. No current screen does that, but any future bulk entry or import would.

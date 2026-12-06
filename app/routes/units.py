@@ -12,6 +12,8 @@ from app.database import get_db
 from app.models.unit import Unit
 from app.models.enums import UnitType, UnitStatus, BusinessLine, ASSET_BUSINESS_LINES
 
+from app.services.unit_identity import clean_vin, duplicate_vin_message, unit_with_vin
+
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
 
@@ -108,6 +110,16 @@ def export_units(db: Session = Depends(get_db)):
     )
 
 
+def _refuse(request: Request, unit, message: str, typed: dict, existing) -> HTMLResponse:
+    """Show the form again with the reason and everything typed; nothing was saved."""
+    return templates.TemplateResponse("units/form.html", {
+        "request": request, "unit": unit, "error": message, "typed": typed, "existing": existing,
+        "statuses": [s.value for s in UnitStatus],
+        "unit_types": [t.value for t in UnitType],
+        "business_lines": [b.value for b in ASSET_BUSINESS_LINES],
+    }, status_code=400)
+
+
 @router.get("/new", response_class=HTMLResponse)
 def new_unit_form(request: Request):
     return templates.TemplateResponse("units/form.html", {
@@ -121,6 +133,7 @@ def new_unit_form(request: Request):
 
 @router.post("/new")
 def create_unit(
+    request: Request,
     db: Session = Depends(get_db),
     unit_type: str = Form(...),
     business_line: str = Form(...),
@@ -135,10 +148,16 @@ def create_unit(
     notes: str = Form(""),
 ):
     from datetime import date
+    existing = unit_with_vin(db, vin_serial)
+    if existing is not None:
+        typed = dict(unit_type=unit_type, business_line=business_line, vin_serial=vin_serial, year=year, make=make, model=model,
+                     purchase_date=purchase_date, purchase_source=purchase_source, acquisition_cost=acquisition_cost,
+                     status=status, notes=notes)
+        return _refuse(request, None, duplicate_vin_message(existing, vin_serial), typed, existing)
     unit = Unit(
         unit_type=unit_type,
         business_line=business_line,
-        vin_serial=vin_serial or None,
+        vin_serial=clean_vin(vin_serial),
         year=_parse_int(year),
         make=make or None,
         model=model or None,
@@ -172,6 +191,7 @@ def edit_unit_form(unit_id: int, request: Request, db: Session = Depends(get_db)
 @router.post("/{unit_id}/edit")
 def update_unit(
     unit_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     unit_type: str = Form(...),
     business_line: str = Form(...),
@@ -187,10 +207,16 @@ def update_unit(
 ):
     from datetime import date
     unit = db.query(Unit).filter(Unit.id == unit_id).first()
+    existing = unit_with_vin(db, vin_serial, exclude_id=unit_id) if unit else None
+    if existing is not None:
+        typed = dict(unit_type=unit_type, business_line=business_line, vin_serial=vin_serial, year=year, make=make, model=model,
+                     purchase_date=purchase_date, purchase_source=purchase_source, acquisition_cost=acquisition_cost,
+                     status=status, notes=notes)
+        return _refuse(request, unit, duplicate_vin_message(existing, vin_serial), typed, existing)
     if unit:
         unit.unit_type = unit_type
         unit.business_line = business_line
-        unit.vin_serial = vin_serial or None
+        unit.vin_serial = clean_vin(vin_serial)
         unit.year = _parse_int(year)
         unit.make = make or None
         unit.model = model or None
