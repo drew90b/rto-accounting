@@ -68,7 +68,9 @@
 
       <div class="review-actions">
         <a href="/purchases/{{ p.id }}/edit" class="btn btn-secondary">Review Details</a>
-        {% if p.review_status.value != 'reviewed' %}
+        {% if p.review_status.value != 'reviewed' and stock_link_issue(p) %}
+        <span class="form-hint">Correct the stock number before review.</span>
+        {% elif p.review_status.value != 'reviewed' %}
         <form method="post" action="/review/purchases/{{ p.id }}/reviewed" style="margin:0;"><input type="hidden" name="show" value="{{ show }}"><input type="hidden" name="month" value="{{ month }}">
           <button type="submit" class="btn btn-success">Mark Reviewed</button>
         </form>

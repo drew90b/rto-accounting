@@ -21,7 +21,7 @@ from app.models.enums import PurchaseCategory, PurchaseEventAction, ReviewStatus
 from app.services.purchase_service import (
     record_purchase, sync_purchase_transaction, match_unit_by_stock_number, is_vehicle_purchase,
     payment_source_suggestions, is_editable, check_edit_allowed, mark_reviewed, reopen,
-    add_event, purchase_snapshot, changes_between,
+    add_event, purchase_snapshot, changes_between, stock_link_issue, kept_unlinked_event, keep_unlinked,
 )
 from app.services.document_service import save_uploaded_file
 from app.services import shop_service
@@ -30,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 router = APIRouter()
 PAGE_SIZE = 50
 templates = Jinja2Templates(directory="app/templates")
+templates.env.globals["stock_link_issue"] = stock_link_issue
 
 
 def _d(val: str) -> Optional[Decimal]:
@@ -327,6 +328,9 @@ async def create_purchase(
             status_code=303)
     if part_line is not None:
         return RedirectResponse(url=f"/purchases/{purchase.id}/edit?msg=Purchase+recorded.+The+part+is+listed+in+Parts.", status_code=303)
+    if stock_link_issue(purchase):
+        # Saved as typed, but never reported as a plain success: the page leads with the unlinked warning (C-01D).
+        return RedirectResponse(url=f"/purchases/{purchase.id}/edit?saved=1", status_code=303)
     return RedirectResponse(url=f"/purchases/{purchase.id}/edit?msg=Purchase+recorded", status_code=303)
 
 
@@ -351,6 +355,8 @@ def edit_purchase_form(
         "editable": is_editable(purchase),
         "form_token": "",
         "parts_line": shop_service.view_line(line) if (line := shop_service.purchase_line(db, purchase)) else None,
+        "link_issue": stock_link_issue(purchase),
+        "kept_unlinked": kept_unlinked_event(purchase),
         **_form_context(db),
     })
 
@@ -391,8 +397,15 @@ async def update_purchase(
 
     new_category = PurchaseCategory(category)
     matched_unit = match_unit_by_stock_number(stock_number, db) if stock_number else None
+    typed = stock_number.strip()
     try:
         check_edit_allowed(purchase, new_category, matched_unit)
+        if (purchase.unit_id is not None and not is_vehicle_purchase(new_category) and typed and matched_unit is None
+                and typed != (purchase.stock_number or "").strip()):
+            # Keeping the old link under a new, unmatched number would show a link that was never made (C-01D).
+            raise ValueError(
+                f'Nothing was saved. Stock number "{typed}" does not match any vehicle on file, and this purchase is '
+                f"linked to {purchase.unit.unit_id}. Type that vehicle's unit number or full VIN, or ask an administrator.")
     except ValueError as e:
         return RedirectResponse(url=f"/purchases/{purchase_id}/edit?error={str(e).replace(' ', '+')}", status_code=303)
 
@@ -455,6 +468,8 @@ async def update_purchase(
                   changes={"receipt": [None, saved.original_filename]})
 
     db.commit()
+    if stock_link_issue(purchase):
+        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?saved=1", status_code=303)
     return RedirectResponse(url=f"/purchases/{purchase_id}/edit?msg=Purchase+updated", status_code=303)
 
 
@@ -463,9 +478,28 @@ def mark_purchase_reviewed(
     purchase_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin),
 ):
     purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
-    if purchase and mark_reviewed(purchase, user, db):
-        db.commit()
+    try:
+        if purchase and mark_reviewed(purchase, user, db):
+            db.commit()
+    except ValueError as e:
+        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"error": str(e)}), status_code=303)
     return RedirectResponse(url="/purchases/?msg=Marked+reviewed", status_code=303)
+
+
+@router.post("/{purchase_id}/keep-unlinked")
+def keep_purchase_unlinked(
+    purchase_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin),
+    reason: str = Form(""),
+):
+    purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
+    if not purchase:
+        return RedirectResponse(url="/purchases/", status_code=303)
+    try:
+        keep_unlinked(purchase, user, reason, db)
+    except ValueError as e:
+        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"error": str(e)}), status_code=303)
+    db.commit()
+    return RedirectResponse(url=f"/purchases/{purchase_id}/edit?msg=Recorded+as+not+linked+to+a+vehicle", status_code=303)
 
 
 @router.post("/{purchase_id}/reopen")

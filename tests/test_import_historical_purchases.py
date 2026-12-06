@@ -528,7 +528,9 @@ def test_editing_a_catchup_purchase_keeps_its_batch_identity_and_flags_stay_hone
                          stock_number="002813", payment_source="Unknown - needs review",
                          category='PARTS - "RTO" - Car parTs (WIP)')])
     p = get(db, "1200")
-    assert set(_purchase_flags(p)) == {"Payment source unknown", "Missing receipt"}
+    # Its stock number matches no vehicle in the app, so it is flagged as not linked (C-01D, 2026-12-06).
+    unlinked = 'Stock number "002813" matches no vehicle: not linked. Correct it before review.'
+    assert set(_purchase_flags(p)) == {"Payment source unknown", "Missing receipt", unlinked}
 
     r = client.post(f"/purchases/{p.id}/edit", data={
         "purchaser": "Steve", "purchase_date": "2025-10-06", "vendor": "AutoZone", "amount": "35.49",
@@ -536,10 +538,10 @@ def test_editing_a_catchup_purchase_keeps_its_batch_identity_and_flags_stay_hone
         "stock_number": "002813", "mileage": "", "description": "", "entered_by": "",
         "payment_source": "Visa 1234",
     }, follow_redirects=False)
-    assert r.status_code == 303 and "Purchase+updated" in r.headers["location"]
+    assert r.status_code == 303 and "saved=1" in r.headers["location"]                 # saved, but still not linked
     db.expire_all()
     p = get(db, "1200")
     assert p.entered_by == CATCHUP and p.source_reference == "historical-import:1200"   # identity unchanged by an edit
     assert p.transaction.payment_source == "Visa 1234"
     assert p.review_status.value == "pending"                                          # editing never reviews it
-    assert _purchase_flags(p) == ["Missing receipt"]                                    # source resolved; receipt still missing
+    assert _purchase_flags(p) == [unlinked, "Missing receipt"]                          # source resolved; receipt still missing

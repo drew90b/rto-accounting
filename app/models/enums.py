@@ -117,6 +117,7 @@ class PurchaseEventAction(str, enum.Enum):
     receipt_added = "receipt_added"
     reviewed = "reviewed"
     reopened = "reopened"
+    kept_unlinked = "kept_unlinked"    # an administrator recorded that an unmatched stock number stays unlinked
 
 
 class ReviewStatus(str, enum.Enum):

@@ -47,6 +47,21 @@ Attribution and review:
     "reviewed" always describes the figures that were actually reviewed.
   - Every review and reopen is written to purchase_events.
 
+Stock-number links (benchmark C-01D, 2026-12-06):
+  - A non-vehicle purchase links to a vehicle only on an exact match of the
+    typed stock number to a unit number or full VIN. Nothing is guessed: no
+    near match, no suggestion picked on the user's behalf.
+  - When the typed stock number matches no vehicle, the purchase and the stock
+    number are saved exactly as entered, but the purchase is unlinked and is
+    never shown as linked. stock_link_issue() says so until it is resolved.
+  - It is resolved only by correcting the stock number to one that matches
+    (the purchase then links, and its cost counts once, on that vehicle), or by
+    an administrator recording, with a reason, that it stays unlinked
+    (keep_unlinked). That record covers only the stock number it was made for.
+  - A purchase with an unresolved stock number can't be marked reviewed.
+  - An edit that changes a linked purchase's stock number to one that matches
+    no vehicle is refused, so the old link never sits under a new number.
+
 Caller must db.commit() after each function returns.
 """
 from datetime import date as date_type, datetime
@@ -380,10 +395,59 @@ def changes_between(before: dict, after: dict) -> dict:
     return {k: [before[k], after[k]] for k in after if before.get(k) != after[k]}
 
 
+KEPT_UNLINKED_KEY = "stock_number_kept_unlinked"
+
+
+def kept_unlinked_event(purchase: Purchase) -> Optional[PurchaseEvent]:
+    """The administrator's record that this purchase's current stock number stays unlinked, if there is one."""
+    sn = (purchase.stock_number or "").strip()
+    if not sn:
+        return None
+    for e in reversed(purchase.events or []):
+        change = (e.changes or {}).get(KEPT_UNLINKED_KEY)
+        if e.action == PurchaseEventAction.kept_unlinked and change and change[0] == sn:
+            return e
+    return None
+
+
+def stock_link_issue(purchase: Purchase) -> Optional[str]:
+    """
+    Why this purchase's typed stock number is unresolved, or None when it is fine: blank, linked, a vehicle
+    purchase (those always link to a matching or a newly created unit), or recorded as staying unlinked.
+    """
+    sn = (purchase.stock_number or "").strip()
+    if not sn or purchase.unit_id is not None or is_vehicle_purchase(purchase.category):
+        return None
+    if kept_unlinked_event(purchase) is not None:
+        return None
+    return (f'Stock number "{sn}" does not match any vehicle on file, so this purchase is not linked to a vehicle '
+            "and its cost is not counted on any vehicle.")
+
+
+def keep_unlinked(purchase: Purchase, user: User, reason: str, db: Session) -> PurchaseEvent:
+    """An administrator records that this purchase stays unlinked under its current stock number. Nothing else changes."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("A reason is required to keep this purchase unlinked.")
+    if not is_editable(purchase):
+        raise ValueError("This purchase has been reviewed. Reopen it first.")
+    if stock_link_issue(purchase) is None:
+        raise ValueError("This purchase has no unmatched stock number to keep.")
+    sn = purchase.stock_number.strip()
+    return add_event(db, purchase, user, PurchaseEventAction.kept_unlinked,
+                     changes={KEPT_UNLINKED_KEY: [sn, "not linked to a vehicle"]}, note=reason)
+
+
 def mark_reviewed(purchase: Purchase, user: User, db: Session) -> bool:
-    """Mark a pending purchase reviewed by `user`. Returns False if it was not pending."""
+    """
+    Mark a pending purchase reviewed by `user`. Returns False if it was not pending. Raises ValueError while its
+    stock number is unresolved, so "reviewed" never hides a vehicle link that did not happen.
+    """
     if purchase.review_status != ReviewStatus.pending:
         return False
+    issue = stock_link_issue(purchase)
+    if issue:
+        raise ValueError(f"Not marked reviewed. {issue} Correct the stock number, or record that it stays unlinked, first.")
     purchase.review_status = ReviewStatus.reviewed
     purchase.reviewed_by_user_id = user.id
     purchase.reviewed_at = datetime.utcnow()

@@ -26,11 +26,12 @@ from app.auth import require_admin
 from app.models.user import User
 from app.services.purchase_service import (
     is_vehicle_purchase, is_original_historical_import, is_payment_source_unknown, mark_reviewed, purchase_total,
-    unit_cost_disagrees,
+    unit_cost_disagrees, stock_link_issue,
 )
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
+templates.env.globals["stock_link_issue"] = stock_link_issue
 
 # What counts as an "expense" for review purposes — cost transactions only.
 # Excludes sale/charge/collection/repair_revenue/parts_revenue: those are
@@ -87,6 +88,8 @@ def _purchase_flags(purchase: Purchase) -> list:
             f"unit {purchase.unit.unit_id}, whose acquisition cost is "
             f"{'not recorded' if cost is None else f'{cost:,.2f}'}. Confirm which is right."
         )
+    if stock_link_issue(purchase):
+        flags.append(f'Stock number "{purchase.stock_number.strip()}" matches no vehicle: not linked. Correct it before review.')
     if purchase.category == PurchaseCategory.general_expense_unsure:
         flags.append("Classification uncertain: decide car, golf cart, or shared")
     # Shared is a valid classification, not a warning; it is not flagged.
@@ -180,8 +183,12 @@ def mark_purchase_reviewed(
     show: str = Form(""), month: str = Form(""),
 ):
     purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
-    if purchase and mark_reviewed(purchase, user, db):
-        db.commit()
+    try:
+        if purchase and mark_reviewed(purchase, user, db):
+            db.commit()
+    except ValueError as e:
+        from urllib.parse import urlencode
+        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"error": str(e)}), status_code=303)
     return RedirectResponse(url=_back_to_queue(show, month), status_code=303)
 
 

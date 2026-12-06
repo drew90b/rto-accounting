@@ -33,11 +33,42 @@
     <button type="submit" class="btn btn-secondary" style="margin-top:8px;">Reopen for editing</button>
   </form>
   {% endif %}
+  {% elif request.state.user.is_admin and link_issue %}
+  <div class="form-hint" style="margin-top:10px;">Can't be marked reviewed until the stock number below is resolved.</div>
   {% elif request.state.user.is_admin %}
   <form method="post" action="/purchases/{{ purchase.id }}/reviewed" style="margin-top:10px;">
     <button type="submit" class="btn btn-sm btn-secondary">Mark Reviewed</button>
   </form>
   {% endif %}
+</div>
+{% endif %}
+
+{% if purchase and link_issue %}
+<div class="card" id="link-issue" style="max-width:680px; margin-bottom:16px; border:2px solid #f59e0b; background:#fffbeb;">
+  <div class="card-title" style="color:#92400e;">{% if request.query_params.get('saved') %}Saved, but not linked to a vehicle{% else %}Not linked to a vehicle{% endif %}</div>
+  <p style="font-size:13px; color:#374151; margin:6px 0;">{{ link_issue }}</p>
+  <p style="font-size:13px; color:#374151; margin:6px 0;">The purchase and the stock number are kept exactly as entered. Nothing was guessed.</p>
+  {% if editable %}
+  <p style="font-size:13px; color:#374151; margin:6px 0;"><strong>To fix it:</strong> <a href="#stock-number">correct the Stock #</a> to the vehicle's unit number (for example U-0042) or its full VIN, and save. The purchase then links to that vehicle and its cost is counted there once.</p>
+  {% if request.state.user.is_admin %}
+  <form method="post" action="/purchases/{{ purchase.id }}/keep-unlinked" style="margin-top:10px;">
+    <div class="form-group">
+      <label for="keep-reason">Not for one vehicle? Record that it stays unlinked. Reason *</label>
+      <input id="keep-reason" type="text" name="reason" required maxlength="500">
+    </div>
+    <button type="submit" class="btn btn-sm btn-secondary" style="margin-top:8px;">Keep unlinked</button>
+  </form>
+  {% else %}
+  <p class="form-hint">If it is not for one vehicle, an administrator can record that it stays unlinked.</p>
+  {% endif %}
+  {% else %}
+  <p style="font-size:13px; color:#374151; margin:6px 0;">It was reviewed while not linked. {% if request.state.user.is_admin %}Reopen it above to correct the stock number.{% else %}Ask an administrator to reopen it.{% endif %}</p>
+  {% endif %}
+</div>
+{% elif purchase and kept_unlinked %}
+<div class="card" style="max-width:680px; margin-bottom:16px;">
+  <div style="font-size:13px; color:#374151;">Not linked to a vehicle: stock number "{{ purchase.stock_number }}" was recorded as staying unlinked by
+    <strong>{{ kept_unlinked.user.display_name }}</strong>{% if kept_unlinked.created_at %} on {{ kept_unlinked.created_at.strftime('%Y-%m-%d') }}{% endif %}. Reason: {{ kept_unlinked.note }}</div>
 </div>
 {% endif %}
 
@@ -190,7 +221,7 @@
 
       <div class="form-group">
         <label>Stock #</label>
-        <input type="text" name="stock_number" list="unit-options" autocomplete="off" autocapitalize="characters"
+        <input type="text" id="stock-number" name="stock_number" list="unit-options" autocomplete="off" autocapitalize="characters"
                value="{{ purchase.stock_number if purchase else '' }}"
                placeholder="Unit number or VIN">
         <datalist id="unit-options">
@@ -199,7 +230,8 @@
         </datalist>
         <span class="form-hint">
           {% if purchase and purchase.unit %}Linked to {{ purchase.unit.unit_id }}.
-          {% else %}If it matches a unit already on file, this purchase links to it automatically. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
+          {% elif purchase and link_issue %}Matches no vehicle: not linked.
+          {% else %}If it matches a unit number or full VIN on file exactly, this purchase links to it. If it matches nothing, the purchase is saved unlinked and flagged until corrected. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
         </span>
       </div>
 

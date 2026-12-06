@@ -61,6 +61,7 @@
             {{ p.unit.year or '' }} {{ p.unit.make or '' }} {{ p.unit.model or '' }}
           {% else %}
             {{ p.stock_number or '—' }}
+            {% if stock_link_issue(p) %}<div><span class="badge badge-red" style="font-size:10px;">Not linked: matches no vehicle</span></div>{% endif %}
           {% endif %}
         </td>
         <td>{{ p.vendor.name if p.vendor else '—' }}</td>
@@ -79,7 +80,7 @@
         </td>
         <td style="white-space:nowrap;">
           <a href="/purchases/{{ p.id }}/edit" class="btn btn-sm btn-secondary">Edit</a>
-          {% if request.state.user.is_admin and p.review_status.value == 'pending' %}
+          {% if request.state.user.is_admin and p.review_status.value == 'pending' and not stock_link_issue(p) %}
           <form method="post" action="/purchases/{{ p.id }}/reviewed" style="display:inline;">
             <button type="submit" class="btn btn-sm btn-secondary">Mark Reviewed</button>
           </form>
