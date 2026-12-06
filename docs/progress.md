@@ -18,6 +18,12 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-06 — Choose vehicle on the purchase form (not yet deployed; builds on the stock-number change)
+
+- **Why:** iPhone Safari never showed the Stock # suggestion list, so people typed vehicle numbers from memory (the source of typos like "U-002").
+- **What:** a **Choose vehicle** button lists vehicles in progress as tappable rows, with search by unit number or VIN and **Search all vehicles**; tapping fills Stock # and the form names the vehicle it will link to. Listing a part in Parts with a Stock # that doesn't identify one vehicle is stopped before sending, with everything kept. Employees see identity only; administrators also see status. Ported from the uncommitted 2026-11-14 picker, which stays untouched in its worktree. Spec: `docs/specs/shop-operations-spec.md` section 8. No migration.
+- **Tests:** 5 new in `tests/test_vehicle_picker.py`; full suite 836 passed, 7 skipped. Browser and PostgreSQL acceptance at phone and desktop width: 51 checks. **Not tested in Safari or on a physical iPhone.**
+
 ### 2026-12-06 — Purchases: a stock number links only to the vehicle it exactly identifies (not yet deployed)
 
 - **Why:** a parts purchase typed against "U-002" for U-0002 saved unlinked under "Purchase recorded", could be marked reviewed, and left the vehicle's Unit Cash Trace short (benchmark C-01D).

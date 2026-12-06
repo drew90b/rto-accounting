@@ -133,6 +133,44 @@ STATUS_LABELS = {
     UnitStatus.leased_rto_active: "Leased / RTO active", UnitStatus.closed: "Closed",
     UnitStatus.returned_special_review: "Returned / special review",
 }
+PICKER_LIMIT = 50
+
+
+def picker_choice(unit: Unit, show_status: bool) -> dict:
+    """
+    What the purchase form's Choose vehicle picker shows of a unit: identity only, plus the status label for an
+    administrator. Employees see identity only (REQ-SO-10, as approved; DEC-SO-14 is open). Never cost, customer or contract.
+    """
+    return {
+        "id": unit.id,
+        # What goes into Stock #: the unit number, or the full VIN for a unit that has none. Each matches exactly one unit.
+        "stock": unit.unit_id or unit.vin_serial or "",
+        "unit_number": unit.unit_id or "",
+        "vehicle": " ".join(str(x) for x in (unit.year, unit.make, unit.model) if x),
+        "vin": unit.vin_serial or "",
+        "status": STATUS_LABELS.get(unit.status, "") if show_status else "",
+        "in_progress": unit.status in IN_PROGRESS_STATUSES,
+    }
+
+
+def picker_units(db: Session, text: str = "", scope: str = "wip", show_status: bool = False) -> dict:
+    """
+    Vehicles for the purchase form's picker. scope "wip": vehicles in progress (DEC-SO-15, provisional). scope "all":
+    every vehicle on file, in-progress ones first. Text narrows by unit number or VIN. Read-only. A unit with neither a
+    unit number nor a VIN is left out, since Stock # could not identify it.
+    """
+    text = (text or "").strip().lower()
+    q = db.query(Unit).filter(or_(Unit.unit_id.isnot(None), Unit.vin_serial.isnot(None)))
+    if scope != "all":
+        q = q.filter(Unit.status.in_(IN_PROGRESS_STATUSES))
+    if text:
+        like = f"%{text}%"
+        q = q.filter(or_(func.lower(Unit.unit_id).like(like), func.lower(Unit.vin_serial).like(like)))
+    units = q.order_by(Unit.id.desc()).all()
+    units.sort(key=lambda u: u.status not in IN_PROGRESS_STATUSES)        # stable: in progress first, newest first within
+    return {"units": [picker_choice(u, show_status) for u in units[:PICKER_LIMIT]], "more": max(0, len(units) - PICKER_LIMIT)}
+
+
 def active_locations(db: Session) -> list:
     return db.query(ShopLocation).filter(ShopLocation.active.is_(True)).order_by(ShopLocation.name).all()
 
@@ -183,8 +221,9 @@ def check_purchase_part(category: PurchaseCategory, unit: Optional[Unit], descri
         raise ShopError("Only a parts purchase can be tracked in Parts. Choose a PARTS category, or leave tracking off.")
     if unit is None:
         typed = (stock_number or "").strip()
-        raise ShopError((f"Stock number \"{typed}\" does not match a vehicle on file. " if typed else "No stock number was entered. ")
-                        + "To list a part in Parts, pick the vehicle from the Stock number suggestions, or type its unit number or full VIN.")
+        raise ShopError((f"Stock number \"{typed}\" does not match a vehicle on file. " if typed else "No vehicle was chosen. ")
+                        + "The part is not listed in Parts. Tap Choose vehicle to pick it, or type its unit number or full VIN. "
+                        "If the vehicle is not on file, ask the person who maintains vehicle records to add or correct it.")
     if not (description or "").strip():
         raise ShopError("Enter the part description to track it in Parts.")
     if len(description.strip()) > 200:

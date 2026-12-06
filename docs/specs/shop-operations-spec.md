@@ -116,3 +116,26 @@ separate entries. Staff think "I bought a part", once.
 | DEC-SO-11 | **One part per purchase.** A single receipt often covers several parts | One tracked line per purchase from this form; further parts on the same receipt are added from the vehicle's Parts page with the same vendor and order number |
 | DEC-SO-12 | **After the save.** If the purchase's vehicle or vendor is corrected later, should the parts line follow? | No. The line stays where it was created; an administrator cancels its remainder and the part is re-entered |
 | DEC-SO-13 | **Repeat protection changes the purchases table** (one new nullable column). It also stops accidental double purchases that are not parts | Applies to every purchase entered through the form |
+
+## 8. Choosing the vehicle on the purchase form (SO-0.3, 2026-12-06)
+
+**Problem found on an iPhone (2026-11-14):** the Stock # field relied on the browser's own suggestion list, and iPhone Safari showed none. The person could not see which vehicles exist. Built 2026-11-14 as uncommitted work on `feature/shop-operations`; ported 2026-12-06 onto the exact-matching rules of owner decision D-APP-05 (see `docs/CLAUDE.md`, Stock #).
+
+| ID | Requirement |
+|---|---|
+| REQ-SO-20 | **A visible picker.** Next to Stock # a **Choose vehicle** button opens tappable rows drawn by the page (no browser suggestion list). It opens on vehicles in progress (acquired, in inspection, in repair, waiting parts), newest first, each with unit number, year, make, model and VIN. A search box narrows by unit number or VIN. Tapping a row fills Stock #, and the form then names the vehicle the purchase will link to. Employees see identity only (REQ-SO-10); an administrator also sees the status label |
+| REQ-SO-21 | **Search all vehicles.** When the vehicle is not in progress, **Search all vehicles** searches every vehicle on file, for any signed-in user. A vehicle found there can take the part; it is marked "Not in progress", and its status is not changed (REQ-SO-01) |
+| REQ-SO-22 | **No match.** When nothing matches, the picker says what to do: check the unit number or VIN, or ask the person who maintains vehicle records. With "list it in Parts" ticked and a Stock # that does not identify exactly one vehicle, the page stops the save before sending and keeps everything typed. If the save reaches the server anyway, it is refused and the form is shown again with what was typed (the receipt file must be chosen again). No vehicle is created |
+| REQ-SO-23 | **The picker decides nothing.** It only fills Stock #. The server matches Stock # by the D-APP-05 rule |
+
+| ID | Criterion |
+|---|---|
+| AC-SO-18 | Choose vehicle lists in-progress vehicles; picking one and saving lists the part for that vehicle |
+| AC-SO-19 | A vehicle outside the in-progress list is found through Search all vehicles; the part attaches and the vehicle's status is unchanged |
+| AC-SO-20 | A Stock # that matches nothing, with tracking ticked: no purchase, transaction, parts line or vehicle is created, and the typed details remain on screen |
+
+| ID | Question | Built now (provisional) |
+|---|---|---|
+| DEC-SO-14 | **Employees seeing status.** Should the picker show employees a vehicle's status label ("In repair", "Sold")? | No: employees see identity only, as REQ-SO-10 already says; administrators see the label. Needs the owner before changing (employee permissions) |
+| DEC-SO-15 | **What counts as in progress.** | Acquired, in inspection, in repair, waiting parts. Everything else is reached through Search all vehicles |
+

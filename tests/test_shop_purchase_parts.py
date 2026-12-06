@@ -217,8 +217,11 @@ def test_the_refusal_names_the_stock_number_and_is_not_cut_short(employee_client
     assert purchase.purchaser == "Tester" and purchase.amount == Decimal("86.40")
 
 
-def test_the_stock_number_field_suggests_vehicles_on_file(employee_client, db):
+def test_the_stock_number_field_offers_vehicles_on_file(employee_client, db):
+    """The browser suggestion list (which iPhone Safari never showed) was replaced by Choose vehicle (REQ-SO-20)."""
     unit = mkunit(db)
     page = employee_client.get("/purchases/new").text
-    assert f'<option value="{unit.unit_id}">2016 TESTMAKE MODEL1</option>' in page
+    assert 'id="vp-open"' in page
+    units = employee_client.get("/shop/units/picker").json()["units"]
+    assert [(u["unit_number"], u["vehicle"]) for u in units] == [(unit.unit_id, "2016 TESTMAKE MODEL1")]
     assert "4000" not in page                       # identity only: no cost

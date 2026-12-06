@@ -586,3 +586,20 @@ table a:hover { text-decoration: underline; }
 .parts-track-toggle { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; cursor: pointer; }
 .parts-track-toggle input { width: 22px; height: 22px; flex: 0 0 auto; margin-top: 1px; }
 #parts-track-detail { display: flex; flex-direction: column; gap: 10px; }
+
+/* Purchases form: Choose vehicle picker. Plain tappable rows, not a browser suggestion list (REQ-SO-20). */
+.vp-field { display: flex; gap: 8px; flex-wrap: wrap; }
+.vp-field input { flex: 1 1 160px; min-width: 0; }
+.vp-open { flex: 0 0 auto; min-height: 44px; }
+.vp-panel { margin-top: 8px; border: 1px solid #d0d7de; border-radius: 7px; padding: 12px; background: #fff; display: flex; flex-direction: column; gap: 10px; }
+.vp-panel[hidden], .vp-note[hidden], .vp-problem[hidden], .vp-wide[hidden] { display: none; }
+.vp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 15px; }
+.vp-search { width: 100%; padding: 10px 12px; border: 1px solid #d0d6de; border-radius: 6px; font-size: 16px; }
+.vp-list { display: flex; flex-direction: column; max-height: 340px; overflow-y: auto; -webkit-overflow-scrolling: touch; border-top: 1px solid #e2e6ea; }
+.vp-row { display: block; width: 100%; text-align: left; padding: 12px 6px; min-height: 48px; border: 0; border-bottom: 1px solid #e2e6ea; background: #fff; font: inherit; font-size: 15px; color: inherit; cursor: pointer; }
+.vp-row:active, .vp-row:hover { background: #eff6ff; }
+.vp-row-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.vp-row-sub { display: block; font-size: 13px; color: #57606a; margin-top: 2px; overflow-wrap: anywhere; }
+.vp-note { font-size: 14px; color: #374151; }
+.vp-wide { width: 100%; min-height: 44px; }
+.vp-problem { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; padding: 10px 12px; border-radius: 6px; font-size: 14px; }

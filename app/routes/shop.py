@@ -51,6 +51,13 @@ def shop_home(request: Request, db: Session = Depends(get_db), q: str = ""):
     })
 
 
+@router.get("/units/picker")
+def unit_picker(request: Request, db: Session = Depends(get_db), q: str = "", scope: str = "wip"):
+    """Vehicles for the purchase form's Choose vehicle picker, as JSON (REQ-SO-20, 21). Identity only for employees."""
+    user = getattr(request.state, "user", None)
+    return svc.picker_units(db, q, "all" if scope == "all" else "wip", show_status=bool(user and user.is_admin))
+
+
 @router.get("/vehicles/{unit_id}", response_class=HTMLResponse)
 def vehicle_parts(unit_id: int, request: Request, db: Session = Depends(get_db)):
     return _vehicle_page(request, db, _get(db, Unit, unit_id, "vehicle"))

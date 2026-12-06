@@ -114,7 +114,7 @@
 {% endif %}
 
 <div class="card" style="max-width:680px;">
-  <form method="post" enctype="multipart/form-data"
+  <form method="post" enctype="multipart/form-data" id="purchase-form"
         action="{% if purchase %}/purchases/{{ purchase.id }}/edit{% else %}/purchases/new{% endif %}">
     <fieldset {% if purchase and not editable %}disabled{% endif %} style="border:0;padding:0;margin:0;min-width:0;">
     <div class="form-grid">
@@ -228,21 +228,34 @@
         </datalist>
       </div>
 
-      <div class="form-group">
-        <label>Stock #</label>
-        <input type="text" id="stock-number" name="stock_number" list="unit-options" autocomplete="off" autocapitalize="characters"
-               value="{{ tv('stock_number', purchase.stock_number if purchase else '') }}"
-               placeholder="Unit number or VIN">
-        <datalist id="unit-options">
-          {% for uid, desc in unit_choices %}<option value="{{ uid }}">{{ desc }}</option>
-          {% endfor %}
-        </datalist>
+      <div class="form-group form-full">
+        <label for="stock-number">Stock #</label>
+        <div class="vp-field">
+          <input type="text" id="stock-number" name="stock_number" autocomplete="off" autocapitalize="characters"
+                 autocorrect="off" spellcheck="false"
+                 value="{{ tv('stock_number', purchase.stock_number if purchase else '') }}"
+                 placeholder="Unit number or VIN">
+          <button type="button" class="btn btn-secondary vp-open" id="vp-open">Choose vehicle</button>
+        </div>
+        <div id="vp-panel" class="vp-panel" hidden>
+          <div class="vp-head">
+            <strong id="vp-title">Vehicles in progress</strong>
+            <button type="button" class="btn btn-sm btn-secondary" id="vp-close">Close</button>
+          </div>
+          <input type="search" id="vp-search" class="vp-search" placeholder="Search by unit number or VIN"
+                 autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="search"
+                 aria-label="Search by unit number or VIN">
+          <div id="vp-list" class="vp-list"></div>
+          <div id="vp-note" class="vp-note" hidden></div>
+          <button type="button" class="btn btn-secondary vp-wide" id="vp-all">Not in this list? Search all vehicles</button>
+          <button type="button" class="btn btn-secondary vp-wide" id="vp-wip" hidden>Back to vehicles in progress</button>
+        </div>
         <div id="stock-match" class="form-hint" aria-live="polite" style="font-weight:600;"></div>
         <span class="form-hint">
           {% if purchase and purchase.unit %}Linked to {{ purchase.unit.unit_id }}{% if purchase.unit.year or purchase.unit.make or purchase.unit.model %} · {{ purchase.unit.year or '' }} {{ purchase.unit.make or '' }} {{ purchase.unit.model or '' }}{% endif %}.
           {% elif purchase and link_candidate %}Not linked yet: confirm the vehicle above.
           {% elif purchase and link_issue %}Not linked to a vehicle: see above.
-          {% else %}If it exactly matches a unit number, full VIN or a vehicle's acquisition stock number, this purchase links to it, and the vehicle is shown here before you save. If it matches nothing, the purchase is saved unlinked and flagged until corrected. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
+          {% else %}Tap Choose vehicle, or type the unit number, full VIN or the car's acquisition stock number; the vehicle it links to is shown before you save. Leave it blank for shop supplies. For a new vehicle purchase, leave it blank or use your own lot number: a vehicle is created.{% endif %}
         </span>
       </div>
 
@@ -251,6 +264,7 @@
         <input type="hidden" name="form_token" value="{{ form_token }}">
         <label class="parts-track-toggle"><input type="checkbox" name="parts_track" id="parts-track" value="1" {% if typed is defined and typed and typed.get('parts_track') %}checked{% endif %}>
           <span>This is a part for the vehicle above — <strong>list it in Parts</strong></span></label>
+        <div id="parts-track-problem" class="vp-problem" hidden></div>
         <div id="parts-track-detail">
           <div class="vr-choices">
             <label class="vr-choice"><input type="radio" name="parts_status" value="awaiting" {% if not (typed is defined and typed and typed.get('parts_status') == 'in_hand') %}checked{% endif %}>
@@ -334,6 +348,100 @@
 {% endif %}
 
 <script>
+  // Choose vehicle: tappable rows built here, not a browser suggestion list (iPhone Safari shows none for this field).
+  // It only fills in Stock #; the server still decides which vehicle that is (D-APP-05). Ported from the
+  // uncommitted picker on feature/shop-operations (2026-11-14), which is left untouched.
+  (function () {
+    var form = document.getElementById('purchase-form');
+    var stock = document.getElementById('stock-number');
+    var open = document.getElementById('vp-open');
+    if (!form || !stock || !open || stock.closest('fieldset[disabled]')) { if (open) open.hidden = true; return; }
+    var panel = document.getElementById('vp-panel'), list = document.getElementById('vp-list');
+    var note = document.getElementById('vp-note'), search = document.getElementById('vp-search');
+    var title = document.getElementById('vp-title');
+    var allBtn = document.getElementById('vp-all'), wipBtn = document.getElementById('vp-wip');
+    var track = document.getElementById('parts-track'), problem = document.getElementById('parts-track-problem');
+    var scope = 'wip', seq = 0, timer = null;
+    var HELP = 'Check the unit number or VIN. If the vehicle is not on file, ask the person who maintains vehicle ' +
+               'records to add or correct it. No vehicle is created from here.';
+
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+    function say(text) { note.textContent = text || ''; note.hidden = !text; }
+    function setProblem(text) { if (!problem) return; problem.textContent = text || ''; problem.hidden = !text; }
+
+    function row(u) {
+      var b = el('button', 'vp-row'); b.type = 'button';
+      var top = el('span', 'vp-row-top');
+      top.appendChild(el('strong', '', u.unit_number || 'No unit number'));
+      if (u.status) top.appendChild(el('span', 'badge ' + (u.in_progress ? 'badge-blue' : 'badge-gray'), u.status));
+      else if (!u.in_progress) top.appendChild(el('span', 'badge badge-gray', 'Not in progress'));
+      b.appendChild(top);
+      b.appendChild(el('span', 'vp-row-sub', (u.vehicle || 'Vehicle details not recorded') + (u.vin ? ' · VIN ' + u.vin : '')));
+      b.addEventListener('click', function () {
+        stock.value = u.stock; setProblem(''); panel.hidden = true;
+        open.textContent = 'Change vehicle';
+        stock.dispatchEvent(new Event('input'));       // the preview below names the vehicle it will link to
+      });
+      return b;
+    }
+
+    function load() {
+      var mine = ++seq, q = search.value.trim();
+      title.textContent = scope === 'all' ? 'All vehicles on file' : 'Vehicles in progress';
+      allBtn.hidden = scope === 'all'; wipBtn.hidden = scope !== 'all';
+      say('Loading…');
+      fetch('/shop/units/picker?scope=' + scope + '&q=' + encodeURIComponent(q), {credentials: 'same-origin', headers: {'Accept': 'application/json'}})
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (data) {
+          if (mine !== seq) return;
+          list.textContent = '';
+          data.units.forEach(function (u) { list.appendChild(row(u)); });
+          if (data.units.length) say(data.more ? data.more + ' more not shown. Type more of the unit number or VIN.' : '');
+          else if (scope === 'wip') say(q ? 'No vehicle in progress matches "' + q + '". Try Search all vehicles below.'
+                                          : 'No vehicles are in progress. Try Search all vehicles below.');
+          else say((q ? 'No vehicle on file matches "' + q + '". ' : 'No vehicles are on file. ') + HELP);
+        })
+        .catch(function () {
+          if (mine !== seq) return;
+          list.textContent = '';
+          say('The vehicle list could not be loaded. Check your connection and tap Choose vehicle again, or type the unit number or VIN in Stock #.');
+        });
+    }
+
+    open.addEventListener('click', function () {
+      if (!panel.hidden) { panel.hidden = true; return; }
+      panel.hidden = false; scope = 'wip'; search.value = ''; load();
+      panel.scrollIntoView({block: 'nearest'});
+    });
+    document.getElementById('vp-close').addEventListener('click', function () { panel.hidden = true; });
+    allBtn.addEventListener('click', function () { scope = 'all'; load(); search.focus(); });
+    wipBtn.addEventListener('click', function () { scope = 'wip'; load(); });
+    search.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(load, 200); });
+    search.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); load(); } });
+
+    // Listing a part needs exactly one vehicle. Check before sending, so a miss keeps everything on screen.
+    var cleared = false;
+    form.addEventListener('submit', function (e) {
+      if (cleared || !track || !track.checked) return;
+      var value = stock.value.trim();
+      e.preventDefault();
+      function refuse(text) {
+        setProblem(text + ' The purchase has not been saved yet and the part is not listed in Parts. ' +
+                   'Tap Choose vehicle, or untick "list it in Parts" to save the purchase on its own.');
+        problem.scrollIntoView({block: 'center'});
+      }
+      if (!value) { refuse('No vehicle is chosen.'); return; }
+      var cat = document.getElementById('category-select');
+      fetch('/purchases/match-stock?' + new URLSearchParams({q: value, category: cat ? cat.value : ''}), {credentials: 'same-origin'})
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (d) {
+          if (d.status === 'match') { cleared = true; form.submit(); }
+          else if (d.status === 'ambiguous') refuse(d.text);
+          else refuse('Stock number "' + value + '" does not match a vehicle on file. ' + HELP);
+        }).catch(function () { cleared = true; form.submit(); });      // cannot check here: the server checks again
+    });
+  })();
+
   // Shows which vehicle the typed stock number will link to, before saving (D-APP-05). Server-side rules decide;
   // this only previews them. Without JavaScript the page after saving says the same.
   (function () {
