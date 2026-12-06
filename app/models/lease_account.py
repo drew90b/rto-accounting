@@ -17,11 +17,11 @@ class LeaseAccount(Base):
     down_payment = Column(Numeric(10, 2), default=0)
     financed_balance = Column(Numeric(10, 2))
     scheduled_payment_amount = Column(Numeric(10, 2))
-    payment_frequency = Column(SAEnum(PaymentFrequency), default=PaymentFrequency.monthly)
-    status = Column(SAEnum(LeaseStatus), default=LeaseStatus.active, nullable=False)
+    payment_frequency = Column(SAEnum(PaymentFrequency, native_enum=False, length=20), default=PaymentFrequency.monthly)
+    status = Column(SAEnum(LeaseStatus, native_enum=False, length=20), default=LeaseStatus.active, nullable=False)
     # outstanding_balance is NOT stored here.
     # Use lease_service.calculate_remaining_balance(lease, db) to get the computed value.
-    delinquency_status = Column(SAEnum(DelinquencyStatus), default=DelinquencyStatus.current)
+    delinquency_status = Column(SAEnum(DelinquencyStatus, native_enum=False, length=20), default=DelinquencyStatus.current)
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

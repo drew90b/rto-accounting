@@ -15,7 +15,7 @@ class Customer(Base):
     email = Column(String(100))
     address = Column(Text)
     notes = Column(Text)
-    status = Column(SAEnum(CustomerStatus), default=CustomerStatus.active, nullable=False)
+    status = Column(SAEnum(CustomerStatus, native_enum=False, length=20), default=CustomerStatus.active, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

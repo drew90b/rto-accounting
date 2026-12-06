@@ -30,8 +30,8 @@ class Invoice(Base):
     id = Column(Integer, primary_key=True, index=True)
     invoice_number = Column(String(20), unique=True, nullable=True)  # INV-00001, set post-flush
 
-    invoice_type = Column(SAEnum(InvoiceType), nullable=False)
-    status = Column(SAEnum(InvoiceStatus), default=InvoiceStatus.open, nullable=False)
+    invoice_type = Column(SAEnum(InvoiceType, native_enum=False, length=20), nullable=False)
+    status = Column(SAEnum(InvoiceStatus, native_enum=False, length=20), default=InvoiceStatus.open, nullable=False)
 
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True)

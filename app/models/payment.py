@@ -13,7 +13,7 @@ class Payment(Base):
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False)
     payment_date = Column(Date, nullable=False)
     amount = Column(Numeric(10, 2), nullable=False)
-    payment_method = Column(SAEnum(PaymentMethod), nullable=False)
+    payment_method = Column(SAEnum(PaymentMethod, native_enum=False, length=20), nullable=False)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True)
     lease_account_id = Column(Integer, ForeignKey("lease_accounts.id"), nullable=True)
     repair_job_id = Column(Integer, ForeignKey("repair_jobs.id"), nullable=True)

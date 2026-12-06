@@ -22,13 +22,16 @@ class Purchase(Base):
     amount = Column(Numeric(10, 2), nullable=False)
     shipping_cost = Column(Numeric(10, 2), nullable=True)
     other_fees = Column(Numeric(10, 2), nullable=True)
-    category = Column(SAEnum(PurchaseCategory), nullable=False)
+    # native_enum=False throughout the models (fixed 2026-12-06, known defect since v0.3.0): the migrations built every
+    # enum column as varchar, and a native enum made a multi-row INSERT cast to a Postgres type that does not exist on a
+    # migrated database. Stored values (the enum NAME) are unchanged. tests/test_enum_columns_postgres.py checks it.
+    category = Column(SAEnum(PurchaseCategory, native_enum=False, length=80), nullable=False)
     site_location = Column(String(100))
     stock_number = Column(String(50))
     unit_id = Column(Integer, ForeignKey("units.id"), nullable=True)
     mileage = Column(Integer)
     description = Column(Text)
-    review_status = Column(SAEnum(ReviewStatus), default=ReviewStatus.pending, nullable=False)
+    review_status = Column(SAEnum(ReviewStatus, native_enum=False, length=20), default=ReviewStatus.pending, nullable=False)
     receipt_attached = Column(Boolean, default=False)
     # True only when this purchase itself created its Unit, and so established the
     # unit's acquisition_cost. Only such a purchase may sync a correction onto the

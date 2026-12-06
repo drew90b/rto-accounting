@@ -18,6 +18,12 @@ Update this file as work is completed.
 
 ## Completed Work
 
+### 2026-12-06 — Enum columns declared as the varchar the migrations built (known defect since v0.3.0; not yet deployed)
+
+- **Why:** 27 model columns declared native PostgreSQL enums, but every migration built them as varchar. Saving two or more rows of the same model in one flush (for example several units, purchases or transactions in one save) failed on a migrated database with `type "unittype" does not exist`. No current screen does that, but any future bulk entry or import would.
+- **What:** every enum column is now `native_enum=False` with the column's actual length. Stored values (the enum name) are unchanged, and there is no migration. This replaces the narrower, never-merged fix of 2026-11-08 (`fix/purchase-enum-varchar`, purchases only).
+- **Tests:** `tests/test_enum_columns_postgres.py` (opt-in, `ENUM_PG_URL` set to a disposable migrated database) checks every enum column against the migrated schema and flushes several rows of each affected model. It failed before the fix and passes after. Full suite 838 passed, 7 skipped. The browser acceptance runs on PostgreSQL passed: purchase linking 51/51, guided preparation 66/66. The live column types were checked read-only and match.
+
 ### 2026-12-06 — Choose vehicle on the purchase form (not yet deployed; builds on the stock-number change)
 
 - **Why:** iPhone Safari never showed the Stock # suggestion list, so people typed vehicle numbers from memory (the source of typos like "U-002").
