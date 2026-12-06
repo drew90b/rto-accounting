@@ -49,8 +49,15 @@ Attribution and review:
 
 Stock-number links (benchmark C-01D, 2026-12-06):
   - A non-vehicle purchase links to a vehicle only on an exact match of the
-    typed stock number to a unit number or full VIN. Nothing is guessed: no
-    near match, no suggestion picked on the user's behalf.
+    typed stock number to a unit number, a full VIN, or the stock number
+    recorded on that vehicle's own acquisition purchase (D-APP-05, approved
+    2026-12-06). Leading zeros count; case and surrounding spaces don't.
+    Frazer stock numbers are not consulted. When more than one vehicle
+    qualifies, nothing links. Nothing is guessed: no near match, no
+    suggestion picked on the user's behalf (match_expense_vehicle).
+  - A stock number that now matches exactly one vehicle on a purchase saved
+    before it matched is not linked silently: a person confirms the link
+    (confirm_link), and until then it stays unresolved.
   - When the typed stock number matches no vehicle, the purchase and the stock
     number are saved exactly as entered, but the purchase is unlinked and is
     never shown as linked. stock_link_issue() says so until it is resolved.
@@ -69,7 +76,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.models.purchase import Purchase
 from app.models.transaction import Transaction
@@ -158,6 +165,65 @@ def match_unit_by_stock_number(stock_number: str, db: Session) -> Optional[Unit]
     ).first()
 
 
+def unit_label(unit: Unit) -> str:
+    """'U-0042 · 2015 Nissan Altima' — identity only, never cost (employees see it)."""
+    desc = " ".join(str(x) for x in (unit.year, unit.make, unit.model) if x)
+    return f"{unit.unit_id} · {desc}" if desc else (unit.unit_id or f"#{unit.id}")
+
+
+class StockMatch:
+    """
+    What a typed stock number identifies for a non-vehicle purchase (D-APP-05). Exact matches only, on three
+    identifiers: a unit number, a full VIN, or the stock number recorded on a vehicle's own acquisition purchase
+    (an AUCTION purchase linked to that unit). Case and surrounding spaces are ignored; everything else, including
+    leading zeros, must be identical. Frazer stock numbers are never consulted.
+
+    `unit` is set only when exactly one vehicle qualifies. Several qualifying vehicles is `ambiguous`, and nothing
+    links automatically.
+    """
+
+    def __init__(self, typed: str, hits: dict):
+        self.typed = typed
+        self.hits = hits                       # {unit: [how it matched, ...]}
+        units = list(hits)
+        self.unit = units[0] if len(units) == 1 else None
+        self.ambiguous = len(units) > 1
+
+    @property
+    def candidates(self) -> list:
+        return sorted(self.hits, key=lambda u: u.id)
+
+    def how(self, unit: Unit) -> str:
+        return " and ".join(self.hits.get(unit, []))
+
+
+def match_expense_vehicle(stock_number: str, db: Session) -> StockMatch:
+    s = (stock_number or "").strip()
+    hits: dict = {}
+    if not s:
+        return StockMatch(s, hits)
+    low = s.lower()
+
+    def add(unit, how):
+        hits.setdefault(unit, [])
+        if how not in hits[unit]:
+            hits[unit].append(how)
+
+    for u in db.query(Unit).filter(func.lower(Unit.unit_id) == low).all():
+        add(u, "unit number")
+    for u in db.query(Unit).filter(func.lower(Unit.vin_serial) == low).all():
+        add(u, "VIN")
+    acquisition = (
+        db.query(Unit).join(Purchase, Purchase.unit_id == Unit.id)
+        .filter(Purchase.category.in_(list(_VEHICLE_CATEGORIES)),
+                func.lower(func.trim(Purchase.stock_number)) == low)
+        .distinct().all()
+    )
+    for u in acquisition:
+        add(u, "acquisition stock number")
+    return StockMatch(s, hits)
+
+
 def resolve_vehicle_unit(stock_number: str, vin: str, db: Session) -> Optional[Unit]:
     """
     Find the existing Unit a vehicle purchase belongs to, checking both the
@@ -204,6 +270,7 @@ def record_purchase(
     model: str = "",
     payment_source: str = "",
     entered_by_user_id: Optional[int] = None,
+    link_acquisition_stock: bool = True,
     db: Session,
 ) -> Purchase:
     vendor = find_or_create_vendor(vendor_name, db)
@@ -233,7 +300,11 @@ def record_purchase(
         transaction_amount = acquisition_cost
         created_unit = unit_is_new
     else:
-        unit = match_unit_by_stock_number(stock_number, db) if stock_number else None
+        # Exact, unambiguous match only (D-APP-05); otherwise saved unlinked and flagged by stock_link_issue().
+        # A person entering it sees the match before and after saving. A batch import has no one to confirm a match
+        # by acquisition stock number, so it keeps its own rules (link_acquisition_stock=False).
+        m = match_expense_vehicle(stock_number, db)
+        unit = m.unit if link_acquisition_stock or any(h != "acquisition stock number" for h in m.hits.get(m.unit, [])) else None
         transaction_amount = amount
 
     purchase = Purchase(
@@ -420,8 +491,44 @@ def stock_link_issue(purchase: Purchase) -> Optional[str]:
         return None
     if kept_unlinked_event(purchase) is not None:
         return None
-    return (f'Stock number "{sn}" does not match any vehicle on file, so this purchase is not linked to a vehicle '
-            "and its cost is not counted on any vehicle.")
+    not_counted = "so this purchase is not linked to a vehicle and its cost is not counted on any vehicle."
+    db = object_session(purchase)
+    m = match_expense_vehicle(sn, db) if db is not None else None
+    if m is not None and m.ambiguous:
+        return (f'Stock number "{sn}" matches more than one vehicle ('
+                + "; ".join(f"{unit_label(u)} by {m.how(u)}" for u in m.candidates)
+                + f"), {not_counted} Type the unit number of the right one.")
+    if m is not None and m.unit is not None:
+        return (f'Stock number "{sn}" matches {unit_label(m.unit)} by its {m.how(m.unit)}, but this purchase has not '
+                f"been linked to it yet, {not_counted} Confirm the link if that is the right vehicle.")
+    return f'Stock number "{sn}" does not match any vehicle on file, {not_counted}'
+
+
+def pending_link(purchase: Purchase) -> Optional[Unit]:
+    """The single vehicle an unlinked purchase's stock number now matches exactly, awaiting a person's confirmation."""
+    if purchase.unit_id is not None or is_vehicle_purchase(purchase.category) or not (purchase.stock_number or "").strip():
+        return None
+    db = object_session(purchase)
+    return match_expense_vehicle(purchase.stock_number, db).unit if db is not None else None
+
+
+def confirm_link(purchase: Purchase, unit_pk: int, user: User, db: Session) -> Unit:
+    """
+    Link an unlinked, pending purchase to the one vehicle its stock number matches exactly. The caller states which
+    vehicle it saw (unit_pk); if the match has changed since, nothing is linked.
+    """
+    if not is_editable(purchase):
+        raise ValueError("This purchase has been reviewed. Reopen it first.")
+    unit = pending_link(purchase)
+    if unit is None or unit.id != unit_pk:
+        raise ValueError("Nothing was linked: the stock number no longer matches exactly one vehicle. Check it and try again.")
+    before = purchase_snapshot(purchase)
+    purchase.unit_id = unit.id
+    db.flush()
+    db.expire(purchase, ["unit"])
+    sync_purchase_transaction(purchase, db)
+    add_event(db, purchase, user, PurchaseEventAction.edited, changes=changes_between(before, purchase_snapshot(purchase)))
+    return unit
 
 
 def keep_unlinked(purchase: Purchase, user: User, reason: str, db: Session) -> PurchaseEvent:

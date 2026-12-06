@@ -22,6 +22,7 @@ from app.services.purchase_service import (
     record_purchase, sync_purchase_transaction, match_unit_by_stock_number, is_vehicle_purchase,
     payment_source_suggestions, is_editable, check_edit_allowed, mark_reviewed, reopen,
     add_event, purchase_snapshot, changes_between, stock_link_issue, kept_unlinked_event, keep_unlinked,
+    match_expense_vehicle, unit_label, pending_link, confirm_link,
 )
 from app.services.document_service import save_uploaded_file
 from app.services import shop_service
@@ -61,6 +62,41 @@ def _form_context(db: Session):
             for u in db.query(Unit).filter(Unit.unit_id.isnot(None)).order_by(Unit.id.desc()).all()
         ],
     }
+
+
+_FORM_FIELDS = (
+    "purchaser", "purchase_date", "vendor", "amount", "category", "site_location", "stock_number", "mileage",
+    "description", "shipping_cost", "other_fees", "vin", "year", "make", "model", "payment_source", "parts_track",
+    "parts_status", "part_description", "part_quantity", "part_order_reference",
+)
+
+
+async def _typed(request: Request) -> dict:
+    """What the person typed, to show back when a save is refused, so nothing has to be entered twice."""
+    form = await request.form()
+    return {k: form.get(k) for k in _FORM_FIELDS if isinstance(form.get(k), str)}
+
+
+async def _refuse(request: Request, db: Session, message: str, purchase: Optional[Purchase] = None) -> HTMLResponse:
+    """Re-show the form with the refusal and every typed value kept (nothing was saved)."""
+    typed = await _typed(request)
+    form = await request.form()
+    receipt = form.get("receipt")
+    if getattr(receipt, "filename", ""):
+        message += " Nothing was saved, so attach the receipt again."
+    ctx = {
+        "request": request, "purchase": purchase, "receipt": None, "today": date.today().isoformat(),
+        "form_token": (form.get("form_token") or "") if purchase is None else "",
+        "parts_line": None, "typed": typed, "error": message,
+    }
+    if purchase is not None:
+        ctx.update(editable=is_editable(purchase), link_issue=stock_link_issue(purchase),
+                   kept_unlinked=kept_unlinked_event(purchase), link_candidate=pending_link(purchase))
+    return templates.TemplateResponse("purchases/form.html", {**ctx, **_form_context(db)}, status_code=400)
+
+
+def _linked_note(purchase: Purchase) -> str:
+    return f" Linked to {unit_label(purchase.unit)}." if purchase.unit and not is_vehicle_purchase(purchase.category) else ""
 
 
 def _err(url: str, message: str) -> RedirectResponse:
@@ -184,6 +220,28 @@ def export_purchases(db: Session = Depends(get_db)):
     )
 
 
+@router.get("/match-stock")
+def match_stock(q: str = "", category: str = "", db: Session = Depends(get_db)):
+    """
+    What a typed stock number would link to, for the form to show before saving. Vehicle identity only (unit number,
+    year, make, model), never cost: the same facts the Stock # suggestions already show every signed-in user.
+    """
+    from fastapi.responses import JSONResponse
+    try:
+        vehicle = is_vehicle_purchase(PurchaseCategory(category)) if category else False
+    except ValueError:
+        vehicle = False
+    m = match_expense_vehicle(q, db)
+    if vehicle or not m.typed:
+        return JSONResponse({"status": "none", "text": ""})
+    if m.ambiguous:
+        return JSONResponse({"status": "ambiguous", "text": f'Matches more than one vehicle ({"; ".join(unit_label(u) for u in m.candidates)}). '
+                                                             "It won't be linked. Type the unit number of the right one."})
+    if m.unit is not None:
+        return JSONResponse({"status": "match", "text": f"Will link to {unit_label(m.unit)} (by its {m.how(m.unit)})."})
+    return JSONResponse({"status": "unmatched", "text": "Matches no vehicle on file. It will be saved but not linked to a vehicle."})
+
+
 @router.get("/new", response_class=HTMLResponse)
 def new_purchase_form(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse("purchases/form.html", {
@@ -200,6 +258,7 @@ def new_purchase_form(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/new")
 async def create_purchase(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
     purchaser: str = Form(...),
@@ -233,21 +292,21 @@ async def create_purchase(
             return RedirectResponse(
                 url=f"/purchases/{already.id}/edit?msg=This+purchase+was+already+recorded.+Nothing+was+saved+twice.", status_code=303)
     if not payment_source.strip():
-        return RedirectResponse(
-            url="/purchases/new?error=Payment+source+is+required.+Type+%22Unknown+-+needs+review%22+if+you+don%27t+know.",
-            status_code=303,
-        )
+        return await _refuse(request, db, 'Payment source is required. Type "Unknown - needs review" if you don\'t know.')
     track_part = bool(parts_track)
     part_description = part_description.strip() or description.strip()
     part_quantity = part_quantity.strip() or "1"
     if track_part:
         # Refuse a part that cannot be tracked before anything is saved, so a refusal never leaves a purchase behind.
         try:
-            shop_service.check_purchase_part(
-                PurchaseCategory(category), match_unit_by_stock_number(stock_number, db) if stock_number else None,
-                part_description, part_quantity, stock_number)
+            m = match_expense_vehicle(stock_number, db)
+            if m.ambiguous:
+                raise shop_service.ShopError(
+                    f'Stock number "{m.typed}" matches more than one vehicle ('
+                    + "; ".join(unit_label(u) for u in m.candidates) + "). Type the unit number of the right one.")
+            shop_service.check_purchase_part(PurchaseCategory(category), m.unit, part_description, part_quantity, stock_number)
         except (shop_service.ShopError, ValueError) as e:
-            return _err("/purchases/new", str(e))
+            return await _refuse(request, db, str(e))
     try:
         purchase = record_purchase(
             purchase_date=date.fromisoformat(purchase_date),
@@ -273,7 +332,7 @@ async def create_purchase(
             db=db,
         )
     except ValueError as e:
-        return RedirectResponse(url=f"/purchases/new?error={str(e).replace(' ', '+')}", status_code=303)
+        return await _refuse(request, db, str(e))
 
     if form_token:
         purchase.submission_token = form_token
@@ -295,7 +354,7 @@ async def create_purchase(
                 "in_hand" if parts_status == "in_hand" else "delivery", part_order_reference)
         except shop_service.ShopError as e:
             db.rollback()
-            return _err("/purchases/new", str(e))
+            return await _refuse(request, db, str(e))
 
     saved = None
     if receipt and receipt.filename:
@@ -331,7 +390,7 @@ async def create_purchase(
     if stock_link_issue(purchase):
         # Saved as typed, but never reported as a plain success: the page leads with the unlinked warning (C-01D).
         return RedirectResponse(url=f"/purchases/{purchase.id}/edit?saved=1", status_code=303)
-    return RedirectResponse(url=f"/purchases/{purchase.id}/edit?msg=Purchase+recorded", status_code=303)
+    return RedirectResponse(url=f"/purchases/{purchase.id}/edit?" + urlencode({"msg": "Purchase recorded." + _linked_note(purchase)}), status_code=303)
 
 
 @router.get("/{purchase_id}/edit", response_class=HTMLResponse)
@@ -357,6 +416,7 @@ def edit_purchase_form(
         "parts_line": shop_service.view_line(line) if (line := shop_service.purchase_line(db, purchase)) else None,
         "link_issue": stock_link_issue(purchase),
         "kept_unlinked": kept_unlinked_event(purchase),
+        "link_candidate": pending_link(purchase),
         **_form_context(db),
     })
 
@@ -364,6 +424,7 @@ def edit_purchase_form(
 @router.post("/{purchase_id}/edit")
 async def update_purchase(
     purchase_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_user),
     purchaser: str = Form(...),
@@ -396,7 +457,10 @@ async def update_purchase(
         raise HTTPException(status_code=403, detail="This purchase has been reviewed and can't be changed. An administrator can reopen it.")
 
     new_category = PurchaseCategory(category)
-    matched_unit = match_unit_by_stock_number(stock_number, db) if stock_number else None
+    if is_vehicle_purchase(new_category):
+        matched_unit = match_unit_by_stock_number(stock_number, db) if stock_number else None
+    else:
+        matched_unit = match_expense_vehicle(stock_number, db).unit    # exact and unambiguous only (D-APP-05)
     typed = stock_number.strip()
     try:
         check_edit_allowed(purchase, new_category, matched_unit)
@@ -407,7 +471,7 @@ async def update_purchase(
                 f'Nothing was saved. Stock number "{typed}" does not match any vehicle on file, and this purchase is '
                 f"linked to {purchase.unit.unit_id}. Type that vehicle's unit number or full VIN, or ask an administrator.")
     except ValueError as e:
-        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?error={str(e).replace(' ', '+')}", status_code=303)
+        return await _refuse(request, db, str(e), purchase)
 
     before = purchase_snapshot(purchase)
     v = find_or_create_vendor(vendor, db)
@@ -448,7 +512,8 @@ async def update_purchase(
                 "in_hand" if parts_status == "in_hand" else "delivery", part_order_reference, stock_number)
         except shop_service.ShopError as e:
             db.rollback()
-            return _err(f"/purchases/{purchase_id}/edit", f"Nothing was saved. {e}")
+            purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
+            return await _refuse(request, db, f"Nothing was saved. {e}", purchase)
         changes["parts_tracking"] = [None, _part_label(part_line, part_created)]
     if changes:
         add_event(db, purchase, user, PurchaseEventAction.edited, changes=changes)
@@ -470,7 +535,7 @@ async def update_purchase(
     db.commit()
     if stock_link_issue(purchase):
         return RedirectResponse(url=f"/purchases/{purchase_id}/edit?saved=1", status_code=303)
-    return RedirectResponse(url=f"/purchases/{purchase_id}/edit?msg=Purchase+updated", status_code=303)
+    return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"msg": "Purchase updated." + _linked_note(purchase)}), status_code=303)
 
 
 @router.post("/{purchase_id}/reviewed")
@@ -484,6 +549,23 @@ def mark_purchase_reviewed(
     except ValueError as e:
         return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"error": str(e)}), status_code=303)
     return RedirectResponse(url="/purchases/?msg=Marked+reviewed", status_code=303)
+
+
+@router.post("/{purchase_id}/confirm-link")
+def confirm_purchase_link(
+    purchase_id: int, db: Session = Depends(get_db), user: User = Depends(require_user),
+    unit_pk: int = Form(...),
+):
+    """Anyone who may edit the purchase confirms the one exact match the page showed them (D-APP-05)."""
+    purchase = db.query(Purchase).filter(Purchase.id == purchase_id).first()
+    if not purchase:
+        return RedirectResponse(url="/purchases/", status_code=303)
+    try:
+        unit = confirm_link(purchase, unit_pk, user, db)
+    except ValueError as e:
+        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"error": str(e)}), status_code=303)
+    db.commit()
+    return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"msg": f"Linked to {unit_label(unit)}."}), status_code=303)
 
 
 @router.post("/{purchase_id}/keep-unlinked")

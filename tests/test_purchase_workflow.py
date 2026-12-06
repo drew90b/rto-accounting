@@ -14,6 +14,11 @@ import io
 from decimal import Decimal
 
 
+
+def refused(r):
+    """A refused save re-shows the form (400) with the reason and what was typed; nothing is saved (D-APP-05)."""
+    return r.status_code == 400 and "alert-error" in r.text
+
 def make_unit(db, unit_id="U-TEST-DEFAULT", vin="1FAFP42X1YF123456"):
     from app.models.unit import Unit
     from app.models.enums import UnitType, BusinessLine
@@ -310,8 +315,7 @@ def test_vehicle_purchase_conflicting_stock_number_and_vin_is_rejected(client, d
 
     # Stock number matches unit_a, VIN matches unit_b — an unresolvable conflict
     r = post_vehicle_purchase(client, stock_number="U-TEST-CONFLICT-A", vin="BBBBBBBBBBBBBBBBB")
-    assert r.status_code == 303
-    assert "error=" in r.headers["location"]
+    assert refused(r)
 
     assert db.query(Unit).count() == before_units, "No unit should be created on conflict"
     assert db.query(Purchase).count() == before_purchases, "No purchase should be saved on conflict"

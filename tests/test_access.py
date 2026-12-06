@@ -24,6 +24,8 @@ EMPLOYEE_ALLOWED = {
     ("POST", "/purchases/new"),
     ("GET", "/purchases/{purchase_id}/edit"),
     ("POST", "/purchases/{purchase_id}/edit"),
+    ("GET", "/purchases/match-stock"),                 # vehicle identity only, as in the Stock # suggestions
+    ("POST", "/purchases/{purchase_id}/confirm-link"),  # confirm the one exact match, on a purchase they may edit
     ("GET", "/documents/{doc_id}/download"),         # purchase receipts only (checked per document)
     # Vehicle reconciliation: only the user's own assigned questions (404 for anything else); see test_vehicle_recon_access.py
     ("GET", "/vehicle-questions/mine"),

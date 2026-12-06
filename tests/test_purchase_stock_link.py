@@ -157,8 +157,8 @@ def test_a_linked_purchase_is_never_left_linked_under_an_unmatched_stock_number(
     assert p.unit_id == unit.id
 
     r = edit(admin_client, p, stock_number="U-9999", amount="31.00")
-    assert "error=" in r.headers["location"]
-    assert "does not match any vehicle on file" in admin_client.get(r.headers["location"]).text
+    assert r.status_code == 400 and "does not match any vehicle on file" in r.text
+    assert 'value="U-9999"' in r.text and 'value="31.00"' in r.text            # what was typed is shown back
     p = last_purchase(db)
     assert (p.stock_number, p.unit_id, p.amount) == (unit.unit_id, unit.id, Decimal("30.00"))      # nothing saved
 
@@ -169,13 +169,13 @@ def test_blank_and_matching_stock_numbers_and_vehicle_purchases_behave_as_before
     assert vp.unit_id == unit.id and "Not linked to a vehicle" not in admin_client.get(f"/purchases/{vp.id}/edit").text
 
     r = post_purchase(admin_client, stock_number="")
-    assert r.headers["location"].endswith("msg=Purchase+recorded")
+    assert r.headers["location"].endswith("msg=Purchase+recorded.")
     r = post_purchase(admin_client, stock_number=f" {unit.unit_id.lower()} ")      # exact match, ignoring case and spaces
-    assert r.headers["location"].endswith("msg=Purchase+recorded") and last_purchase(db).unit_id == unit.id
+    assert "msg=Purchase+recorded.+Linked+to+" + unit.unit_id in r.headers["location"] and last_purchase(db).unit_id == unit.id
 
     # A new vehicle purchase with its own lot number still creates its vehicle; that is not an unmatched link.
     r = post_vehicle_purchase(admin_client, stock_number="LOT-77", vin="1FAFP42X1YF777777")
-    assert r.headers["location"].endswith("msg=Purchase+recorded") and last_purchase(db).unit_id is not None
+    assert r.headers["location"].endswith("msg=Purchase+recorded.") and last_purchase(db).unit_id is not None
 
 
 def test_an_already_reviewed_unlinked_purchase_is_shown_as_unresolved_and_viewing_it_writes_nothing(admin_client, db):
@@ -187,3 +187,117 @@ def test_an_already_reviewed_unlinked_purchase_is_shown_as_unresolved_and_viewin
     page = admin_client.get(f"/purchases/{p.id}/edit").text
     assert "Not linked to a vehicle" in page and "It was reviewed while not linked" in page
     assert db.query(PurchaseEvent).count() == events and last_purchase(db).review_status == ReviewStatus.reviewed
+
+
+# --- D-APP-05 (2026-12-06): exact acquisition stock numbers --------------------------------------------------------
+
+def vehicle_with_stock(client, db, stock, vin):
+    assert post_vehicle_purchase(client, stock_number=stock, vin=vin).status_code == 303
+    p = last_purchase(db)
+    return p.unit
+
+
+def test_an_exact_acquisition_stock_number_links_and_names_the_vehicle_and_leading_zeros_count(admin_client, employee_client, db):
+    unit = vehicle_with_stock(admin_client, db, "002813", "1FAFP42X1YF002813")
+    r = post_purchase(employee_client, stock_number="002813", amount="48.50")
+    p = last_purchase(db)
+    assert p.unit_id == unit.id and p.transaction.unit_id == unit.id
+    assert "Linked+to+" + unit.unit_id in r.headers["location"]
+    page = employee_client.get(r.headers["location"]).text
+    assert f"Linked to {unit.unit_id}" in page
+
+    for near in ("2813", "0028130", "002813A", "02813"):                 # leading zeros and every character count
+        post_purchase(employee_client, stock_number=near, amount="1.00")
+        q = last_purchase(db)
+        assert q.unit_id is None and "does not match any vehicle" in employee_client.get(f"/purchases/{q.id}/edit").text
+    post_purchase(employee_client, stock_number="  002813 ", amount="2.00")   # surrounding spaces are not part of it
+    assert last_purchase(db).unit_id == unit.id
+
+    lines, parts = parts_cost_on(db, unit)
+    assert parts == Decimal("50.50") and len(lines) == 2                   # each cost counted once, on this vehicle
+
+
+def test_when_more_than_one_vehicle_qualifies_nothing_links_and_review_waits(admin_client, employee_client, db):
+    a = vehicle_with_stock(admin_client, db, "LOT-9", "1FAFP42X1YF000901")
+    b = vehicle_with_stock(admin_client, db, "LOT-9", "1FAFP42X1YF000902")      # the auction reused its lot number
+    assert a.id != b.id
+    r = post_purchase(employee_client, stock_number="LOT-9", amount="20.00")
+    p = last_purchase(db)
+    assert "saved=1" in r.headers["location"] and p.unit_id is None and p.stock_number == "LOT-9"
+    page = employee_client.get(f"/purchases/{p.id}/edit").text
+    assert "matches more than one vehicle" in page and a.unit_id in page and b.unit_id in page
+    assert "/confirm-link" not in page                                        # no one-click guess between them
+    r = admin_client.post(f"/purchases/{p.id}/reviewed", follow_redirects=False)
+    assert "error=" in r.headers["location"] and last_purchase(db).review_status == ReviewStatus.pending
+
+    # Listing it in Parts is refused before anything is saved, and the form keeps what was typed.
+    n = db.query(Purchase).count()
+    r = post_purchase(employee_client, stock_number="LOT-9", parts_track="1", part_description="Wiper blades")
+    assert r.status_code == 400 and "matches more than one vehicle" in r.text and 'value="Wiper blades"' in r.text
+    assert db.query(Purchase).count() == n
+
+    # Typing the unit number of the right one resolves it.
+    edit(employee_client, p, stock_number=b.unit_id)
+    assert last_purchase(db).unit_id == b.id
+
+
+def test_identifiers_that_point_to_different_vehicles_are_a_conflict_not_a_choice(admin_client, db):
+    from app.services.purchase_service import match_expense_vehicle, record_purchase
+    from app.models.enums import PurchaseCategory
+    a = vehicle(admin_client, db)                                             # VIN 1FAFP42X1YF654321
+    other = record_purchase(purchase_date=date(2026, 11, 2), purchaser="T", vendor_name="Auction", amount=Decimal("900"),
+                            category=PurchaseCategory.auction_car_rto, vin="1FAFP42X1YF111111", db=db)
+    other.stock_number = a.vin_serial          # another vehicle's acquisition stock number equals A's VIN
+    db.commit()
+    m = match_expense_vehicle(a.vin_serial, db)
+    assert m.ambiguous and m.unit is None and {u.id for u in m.candidates} == {a.id, other.unit_id}
+    r = post_purchase(admin_client, stock_number=a.vin_serial, amount="5.00")
+    assert "saved=1" in r.headers["location"] and last_purchase(db).unit_id is None
+
+
+def test_a_purchase_saved_before_its_vehicle_existed_is_linked_only_when_a_person_confirms(admin_client, employee_client, db):
+    post_purchase(employee_client, stock_number="LOT-50", amount="75.00")
+    p = last_purchase(db)
+    assert p.unit_id is None
+    unit = vehicle_with_stock(admin_client, db, "LOT-50", "1FAFP42X1YF000050")   # the car is entered afterwards
+    p = db.get(Purchase, p.id)
+    assert p.unit_id is None                                                  # nothing changes on its own
+    page = employee_client.get(f"/purchases/{p.id}/edit").text
+    assert f"matches {unit.unit_id}" in page and "by its acquisition stock number" in page and "/confirm-link" in page
+    assert "error=" in admin_client.post(f"/purchases/{p.id}/reviewed", follow_redirects=False).headers["location"]
+
+    r = employee_client.post(f"/purchases/{p.id}/confirm-link", data={"unit_pk": str(unit.id + 999)}, follow_redirects=False)
+    assert "error=" in r.headers["location"] and db.get(Purchase, p.id).unit_id is None     # a stale or wrong vehicle: refused
+
+    r = employee_client.post(f"/purchases/{p.id}/confirm-link", data={"unit_pk": str(unit.id)}, follow_redirects=False)
+    assert "Linked+to+" + unit.unit_id in r.headers["location"]
+    db.expire_all()
+    p = db.get(Purchase, p.id)
+    assert p.unit_id == unit.id and p.transaction.unit_id == unit.id
+    assert p.events[-1].action == PurchaseEventAction.edited and p.events[-1].changes["unit"] == [None, unit.unit_id]
+    lines, parts = parts_cost_on(db, unit)
+    assert [ln.purchase_id for ln in lines] == [p.purchase_id] and parts == Decimal("75.00")
+    # Confirming again changes nothing and adds no cost.
+    employee_client.post(f"/purchases/{p.id}/confirm-link", data={"unit_pk": str(unit.id)}, follow_redirects=False)
+    assert parts_cost_on(db, unit)[1] == Decimal("75.00")
+
+
+def test_the_form_shows_which_vehicle_a_stock_number_will_link_to_before_saving(admin_client, employee_client, db):
+    unit = vehicle_with_stock(admin_client, db, "LOT-61", "1FAFP42X1YF000061")
+    vehicle_with_stock(admin_client, db, "LOT-62", "1FAFP42X1YF000062")
+    vehicle_with_stock(admin_client, db, "LOT-62", "1FAFP42X1YF000063")
+    unit.acquisition_cost = Decimal("4321.00")
+    db.commit()
+
+    def ask(q, category=PARTS):
+        r = employee_client.get("/purchases/match-stock", params={"q": q, "category": category})
+        assert r.status_code == 200
+        return r.json()
+
+    got = ask("lot-61")
+    assert got["status"] == "match" and unit.unit_id in got["text"] and "acquisition stock number" in got["text"]
+    assert "4321" not in got["text"] and "$" not in got["text"]                         # never cost
+    assert ask("LOT-62")["status"] == "ambiguous"
+    assert ask("LOT-6")["status"] == "unmatched"
+    assert ask("LOT-61", "AUCTION - Purchased Cars (RTO)")["status"] == "none"         # vehicle purchases: not this rule
+    assert ask("")["status"] == "none"

@@ -17,6 +17,11 @@ from tests.test_shop_parts import financial_state, mkbin, mkunit, order, summary
 PARTS = 'PARTS - "RTO" car parts (Repair)'
 
 
+
+def refused(r):
+    """A refused save re-shows the form (400) with the reason and what was typed; nothing is saved (D-APP-05)."""
+    return r.status_code == 400 and "alert-error" in r.text
+
 def form_token(client):
     return re.search(r'name="form_token" value="([^"]+)"', client.get("/purchases/new").text).group(1)
 
@@ -154,7 +159,7 @@ def test_a_part_already_ordered_in_parts_is_linked_not_listed_twice(employee_cli
 def test_an_ordinary_expense_never_reaches_parts(employee_client, db):
     unit = mkunit(db)
     r = buy(employee_client, unit, category="EXPENSE - General operating (Car)", parts_track="1")
-    assert r.status_code == 303 and "error=" in r.headers["location"]
+    assert refused(r)
     assert totals(db)[0] == 0 and db.query(ShopOrderLine).count() == 0                 # refused before anything was saved
     assert buy(employee_client, unit, category="EXPENSE - General operating (Car)").status_code == 303
     assert totals(db)[0] == 1 and db.query(ShopOrderLine).count() == 0
@@ -162,16 +167,16 @@ def test_an_ordinary_expense_never_reaches_parts(employee_client, db):
 
 def test_tracking_needs_a_vehicle_on_file_and_never_creates_one(employee_client, db):
     r = buy(employee_client, None, stock_number="NOPE-1", parts_track="1")
-    assert "error=" in r.headers["location"] and "vehicle" in r.headers["location"]
+    assert refused(r) and "vehicle" in r.text
     r = buy(employee_client, None, parts_track="1")
-    assert "error=" in r.headers["location"]
+    assert refused(r)
     assert db.query(Unit).count() == 0 and db.query(Purchase).count() == 0 and db.query(ShopOrderLine).count() == 0
 
 
 def test_bad_quantity_or_missing_description_is_refused_before_saving(employee_client, db):
     unit = mkunit(db)
-    assert "error=" in buy(employee_client, unit, parts_track="1", part_quantity="0").headers["location"]
-    assert "error=" in buy(employee_client, unit, parts_track="1", description="", part_description="").headers["location"]
+    assert refused(buy(employee_client, unit, parts_track="1", part_quantity="0"))
+    assert refused(buy(employee_client, unit, parts_track="1", description="", part_description=""))
     assert db.query(Purchase).count() == 0 and db.query(Transaction).count() == 0
 
 
@@ -197,16 +202,16 @@ def test_the_refusal_names_the_stock_number_and_is_not_cut_short(employee_client
     """Found on the phone: the message contained '#', which ended the redirect address, leaving 'To track this part, Stock'."""
     unit = mkunit(db)
     r = buy(employee_client, None, stock_number="U-0042", parts_track="1")
-    assert "#" not in r.headers["location"]
-    page = employee_client.get(r.headers["location"]).text
-    assert "Stock number &#34;U-0042&#34; does not match a vehicle on file." in page and "full VIN." in page
+    page = r.text                                     # shown directly now (no redirect address to cut short)
+    assert refused(r) and "Stock number &#34;U-0042&#34; does not match a vehicle on file." in page and "full VIN." in page
     # the same on the edit form, which also says that nothing was saved
     buy(employee_client, None, stock_number="U-0042")
     purchase = db.query(Purchase).one()
     r = employee_client.post(f"/purchases/{purchase.id}/edit", follow_redirects=False, data={
         "purchaser": "Changed", "purchase_date": "2026-11-13", "vendor": "TESTPARTS", "amount": "99.00", "category": PARTS,
         "stock_number": "U-0042", "description": "Front brake rotor", "payment_source": "Cash", "parts_track": "1"})
-    page = employee_client.get(r.headers["location"]).text
+    page = r.text
+    assert refused(r) and 'value="Changed"' in page                       # what was typed is kept
     assert "Nothing was saved." in page and "U-0042" in page and "full VIN." in page
     db.expire_all()
     assert purchase.purchaser == "Tester" and purchase.amount == Decimal("86.40")

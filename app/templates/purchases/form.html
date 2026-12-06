@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ 'Edit Purchase' if purchase else 'Record Purchase' }}{% endblock %}
 {% from "purchases/_attribution.html" import entered_by, reviewed_by %}
+{# When a save is refused, `typed` holds what the person entered, so it is shown back instead of being lost. #}
+{% macro tv(field, fallback) %}{% if typed is defined and typed and field in typed %}{{ typed[field] }}{% else %}{{ fallback }}{% endif %}{% endmacro %}
 {% block content %}
 
 <div class="page-header">
@@ -8,7 +10,7 @@
   <a href="/purchases/" class="btn btn-secondary">← Back to Purchases</a>
 </div>
 
-{% set error_msg = request.query_params.get('error') %}
+{% set error_msg = error if error is defined and error else request.query_params.get('error') %}
 {% if error_msg %}
 <div class="alert-error" style="background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;padding:10px 14px;border-radius:6px;margin-bottom:12px;font-size:13px;max-width:680px;">{{ error_msg | replace('+', ' ') }}</div>
 {% endif %}
@@ -48,8 +50,14 @@
   <div class="card-title" style="color:#92400e;">{% if request.query_params.get('saved') %}Saved, but not linked to a vehicle{% else %}Not linked to a vehicle{% endif %}</div>
   <p style="font-size:13px; color:#374151; margin:6px 0;">{{ link_issue }}</p>
   <p style="font-size:13px; color:#374151; margin:6px 0;">The purchase and the stock number are kept exactly as entered. Nothing was guessed.</p>
+  {% if editable and link_candidate %}
+  <form method="post" action="/purchases/{{ purchase.id }}/confirm-link" style="margin:10px 0;">
+    <input type="hidden" name="unit_pk" value="{{ link_candidate.id }}">
+    <button type="submit" class="btn btn-primary">Link to {{ link_candidate.unit_id }}{% if link_candidate.year or link_candidate.make or link_candidate.model %} · {{ link_candidate.year or '' }} {{ link_candidate.make or '' }} {{ link_candidate.model or '' }}{% endif %}</button>
+  </form>
+  {% endif %}
   {% if editable %}
-  <p style="font-size:13px; color:#374151; margin:6px 0;"><strong>To fix it:</strong> <a href="#stock-number">correct the Stock #</a> to the vehicle's unit number (for example U-0042) or its full VIN, and save. The purchase then links to that vehicle and its cost is counted there once.</p>
+  <p style="font-size:13px; color:#374151; margin:6px 0;"><strong>{% if link_candidate %}Not that vehicle?{% else %}To fix it:{% endif %}</strong> <a href="#stock-number">correct the Stock #</a> to the vehicle's unit number (for example U-0042) or its full VIN, and save. The purchase then links to that vehicle and its cost is counted there once.</p>
   {% if request.state.user.is_admin %}
   <form method="post" action="/purchases/{{ purchase.id }}/keep-unlinked" style="margin-top:10px;">
     <div class="form-group">
@@ -116,19 +124,19 @@
       <div class="form-group">
         <label>Who Made the Purchase *</label>
         <input type="text" name="purchaser" required autocomplete="name"
-               value="{{ purchase.purchaser if purchase else '' }}">
+               value="{{ tv('purchaser', purchase.purchaser if purchase else '') }}">
       </div>
 
       <div class="form-group">
         <label>Date of Purchase *</label>
         <input type="date" name="purchase_date" required
-               value="{{ purchase.purchase_date | string if purchase and purchase.purchase_date else today }}">
+               value="{{ tv('purchase_date', purchase.purchase_date | string if purchase and purchase.purchase_date else today) }}">
       </div>
 
       <div class="form-group">
         <label>Vendor / Store *</label>
         <input type="text" name="vendor" list="vendor-options" required
-               value="{{ purchase.vendor.name if purchase and purchase.vendor else '' }}">
+               value="{{ tv('vendor', purchase.vendor.name if purchase and purchase.vendor else '') }}">
         <datalist id="vendor-options">
           {% for v in vendor_names %}
           <option value="{{ v }}"></option>
@@ -139,13 +147,13 @@
       <div class="form-group">
         <label>Amount ($) *</label>
         <input type="number" step="0.01" min="0" name="amount" required
-               value="{{ purchase.amount if purchase else '' }}" placeholder="0.00">
+               value="{{ tv('amount', purchase.amount if purchase else '') }}" placeholder="0.00">
       </div>
 
       <div class="form-group">
         <label>Payment Source {% if not purchase %}*{% endif %}</label>
         <input type="text" name="payment_source" list="payment-source-options" {% if not purchase %}required{% endif %}
-               value="{{ purchase.transaction.payment_source if purchase and purchase.transaction and purchase.transaction.payment_source else '' }}"
+               value="{{ tv('payment_source', purchase.transaction.payment_source if purchase and purchase.transaction and purchase.transaction.payment_source else '') }}"
                placeholder="e.g. Visa 1234, Cash, Steve (personal)">
         <datalist id="payment-source-options">
           {% for s in payment_sources %}
@@ -158,9 +166,10 @@
       <div class="form-group form-full">
         <label>Expense Category *</label>
         <select name="category" id="category-select" required>
-          <option value="" disabled {% if not purchase %}selected{% endif %}>— Select a category —</option>
+          {% set chosen = typed['category'] if typed is defined and typed and typed.get('category') else (purchase.category.value if purchase else '') %}
+          <option value="" disabled {% if not chosen %}selected{% endif %}>— Select a category —</option>
           {% for c in categories %}
-          <option value="{{ c }}" {% if purchase and purchase.category.value == c %}selected{% endif %}>{{ c }}</option>
+          <option value="{{ c }}" {% if chosen == c %}selected{% endif %}>{{ c }}</option>
           {% endfor %}
         </select>
       </div>
@@ -170,39 +179,39 @@
 
         <div class="form-group">
           <label>VIN</label>
-          <input type="text" name="vin" value="{{ purchase.unit.vin_serial if purchase and purchase.unit else '' }}"
+          <input type="text" name="vin" value="{{ tv('vin', purchase.unit.vin_serial if purchase and purchase.unit else '') }}"
                  {% if purchase and purchase.unit %}readonly{% endif %}>
           <span class="form-hint">Used to prevent duplicate vehicle records.</span>
         </div>
 
         <div class="form-group">
           <label>Year</label>
-          <input type="number" name="year" value="{{ purchase.unit.year if purchase and purchase.unit and purchase.unit.year else '' }}"
+          <input type="number" name="year" value="{{ tv('year', purchase.unit.year if purchase and purchase.unit and purchase.unit.year else '') }}"
                  {% if purchase and purchase.unit %}readonly{% endif %}>
         </div>
 
         <div class="form-group">
           <label>Make</label>
-          <input type="text" name="make" value="{{ purchase.unit.make if purchase and purchase.unit else '' }}"
+          <input type="text" name="make" value="{{ tv('make', purchase.unit.make if purchase and purchase.unit else '') }}"
                  {% if purchase and purchase.unit %}readonly{% endif %}>
         </div>
 
         <div class="form-group">
           <label>Model</label>
-          <input type="text" name="model" value="{{ purchase.unit.model if purchase and purchase.unit else '' }}"
+          <input type="text" name="model" value="{{ tv('model', purchase.unit.model if purchase and purchase.unit else '') }}"
                  {% if purchase and purchase.unit %}readonly{% endif %}>
         </div>
 
         <div class="form-group">
           <label>Shipping / Transportation ($)</label>
           <input type="number" step="0.01" min="0" name="shipping_cost"
-                 value="{{ purchase.shipping_cost if purchase and purchase.shipping_cost is not none else '' }}" placeholder="0.00">
+                 value="{{ tv('shipping_cost', purchase.shipping_cost if purchase and purchase.shipping_cost is not none else '') }}" placeholder="0.00">
         </div>
 
         <div class="form-group">
           <label>Other Acquisition Fees ($)</label>
           <input type="number" step="0.01" min="0" name="other_fees"
-                 value="{{ purchase.other_fees if purchase and purchase.other_fees is not none else '' }}" placeholder="0.00">
+                 value="{{ tv('other_fees', purchase.other_fees if purchase and purchase.other_fees is not none else '') }}" placeholder="0.00">
         </div>
       </div>
 
@@ -211,7 +220,7 @@
       <div class="form-group">
         <label>Site Location</label>
         <input type="text" name="site_location" list="site-options"
-               value="{{ purchase.site_location if purchase else 'Eunice' }}">
+               value="{{ tv('site_location', purchase.site_location if purchase else 'Eunice') }}">
         <datalist id="site-options">
           {% for s in site_locations %}
           <option value="{{ s }}"></option>
@@ -222,38 +231,39 @@
       <div class="form-group">
         <label>Stock #</label>
         <input type="text" id="stock-number" name="stock_number" list="unit-options" autocomplete="off" autocapitalize="characters"
-               value="{{ purchase.stock_number if purchase else '' }}"
+               value="{{ tv('stock_number', purchase.stock_number if purchase else '') }}"
                placeholder="Unit number or VIN">
         <datalist id="unit-options">
           {% for uid, desc in unit_choices %}<option value="{{ uid }}">{{ desc }}</option>
           {% endfor %}
         </datalist>
+        <div id="stock-match" class="form-hint" aria-live="polite" style="font-weight:600;"></div>
         <span class="form-hint">
-          {% if purchase and purchase.unit %}Linked to {{ purchase.unit.unit_id }}.
+          {% if purchase and purchase.unit %}Linked to {{ purchase.unit.unit_id }}{% if purchase.unit.year or purchase.unit.make or purchase.unit.model %} · {{ purchase.unit.year or '' }} {{ purchase.unit.make or '' }} {{ purchase.unit.model or '' }}{% endif %}.
           {% elif purchase and link_issue %}Matches no vehicle: not linked.
-          {% else %}If it matches a unit number or full VIN on file exactly, this purchase links to it. If it matches nothing, the purchase is saved unlinked and flagged until corrected. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
+          {% else %}If it exactly matches a unit number, full VIN or a vehicle's acquisition stock number, this purchase links to it, and the vehicle is shown here before you save. If it matches nothing, the purchase is saved unlinked and flagged until corrected. For a new vehicle purchase, leave blank or use your own lot/tag number — a unit is created automatically.{% endif %}
         </span>
       </div>
 
       {% if not parts_line and (not purchase or editable) %}
       <div id="parts-fields" class="form-full parts-track">
         <input type="hidden" name="form_token" value="{{ form_token }}">
-        <label class="parts-track-toggle"><input type="checkbox" name="parts_track" id="parts-track" value="1">
+        <label class="parts-track-toggle"><input type="checkbox" name="parts_track" id="parts-track" value="1" {% if typed is defined and typed and typed.get('parts_track') %}checked{% endif %}>
           <span>This is a part for the vehicle above — <strong>list it in Parts</strong></span></label>
         <div id="parts-track-detail">
           <div class="vr-choices">
-            <label class="vr-choice"><input type="radio" name="parts_status" value="awaiting" checked>
+            <label class="vr-choice"><input type="radio" name="parts_status" value="awaiting" {% if not (typed is defined and typed and typed.get('parts_status') == 'in_hand') %}checked{% endif %}>
               <span><strong>Awaiting delivery</strong> — it has been ordered and is on its way. Tracking and expected date can be added later in Parts.</span></label>
-            <label class="vr-choice"><input type="radio" name="parts_status" value="in_hand">
+            <label class="vr-choice"><input type="radio" name="parts_status" value="in_hand" {% if typed is defined and typed and typed.get('parts_status') == 'in_hand' %}checked{% endif %}>
               <span><strong>Already in hand</strong> — you have it now. The next screen asks how many and where they went: a shelf, a bin or inside the vehicle.</span></label>
           </div>
           <div class="form-group"><label>Part description</label>
-            <input type="text" name="part_description" maxlength="200" autocomplete="off" placeholder="e.g. Front brake rotor">
+            <input type="text" name="part_description" maxlength="200" autocomplete="off" placeholder="e.g. Front brake rotor" value="{{ tv('part_description', '') }}">
             <span class="form-hint">Left blank, the Notes / Description below is used.</span></div>
           <div class="form-group"><label>How many</label>
-            <input type="number" name="part_quantity" min="1" max="999" value="1" inputmode="numeric"></div>
+            <input type="number" name="part_quantity" min="1" max="999" value="{{ tv('part_quantity', '1') }}" inputmode="numeric"></div>
           <div class="form-group"><label>Vendor's order number (optional)</label>
-            <input type="text" name="part_order_reference" maxlength="100" autocomplete="off">
+            <input type="text" name="part_order_reference" maxlength="100" autocomplete="off" value="{{ tv('part_order_reference', '') }}">
             <span class="form-hint">If this order was already entered in Parts under the same vendor and number, the purchase is linked to it instead of listing the part twice.</span></div>
         </div>
         <span class="form-hint">Leave this off for shop supplies and anything not for one vehicle; those stay out of Parts.</span>
@@ -263,12 +273,12 @@
       <div class="form-group">
         <label>Mileage</label>
         <input type="number" min="0" name="mileage"
-               value="{{ purchase.mileage if purchase and purchase.mileage is not none else '' }}">
+               value="{{ tv('mileage', purchase.mileage if purchase and purchase.mileage is not none else '') }}">
       </div>
 
       <div class="form-group form-full">
         <label>Notes / Description</label>
-        <textarea name="description">{{ purchase.description or '' if purchase else '' }}</textarea>
+        <textarea name="description">{{ tv('description', purchase.description or '' if purchase else '') }}</textarea>
       </div>
 
       <div class="form-section">Receipt</div>
@@ -323,6 +333,29 @@
 {% endif %}
 
 <script>
+  // Shows which vehicle the typed stock number will link to, before saving (D-APP-05). Server-side rules decide;
+  // this only previews them. Without JavaScript the page after saving says the same.
+  (function () {
+    var input = document.getElementById('stock-number'), out = document.getElementById('stock-match');
+    var cat = document.getElementById('category-select');
+    if (!input || !out || !window.fetch) return;
+    var timer = null;
+    function check() {
+      var q = input.value.trim();
+      if (!q) { out.textContent = ''; return; }
+      fetch('/purchases/match-stock?' + new URLSearchParams({q: q, category: cat ? cat.value : ''}), {credentials: 'same-origin'})
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          out.textContent = d.text;
+          out.style.color = d.status === 'match' ? '#166534' : (d.status === 'none' ? '' : '#92400e');
+        }).catch(function () {});
+    }
+    input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(check, 300); });
+    if (cat) cat.addEventListener('change', check);
+    if (input.value.trim()) check();
+  })();
+
   // Progressive enhancement only: the Vehicle Details block is visible by
   // default (and fully usable) without JS. When JS is available, hide it
   // for categories that aren't vehicle purchases, to keep the common case

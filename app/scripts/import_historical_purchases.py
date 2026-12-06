@@ -408,6 +408,7 @@ def process_non_vehicle_row(row: ParsedRow, db: Session, stock_to_unit: dict, su
         payment_source=row.payment_source,
         shipping_cost=row.shipping_cost,
         other_fees=row.other_fees,
+        link_acquisition_stock=False,   # unchanged import rule: no link by tag except within this same file (below)
         db=db,
     )
 

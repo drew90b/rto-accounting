@@ -17,6 +17,11 @@ from tests.test_purchase_workflow import (
 )
 
 
+
+def refused(r):
+    """A refused save re-shows the form (400) with the reason and what was typed; nothing is saved (D-APP-05)."""
+    return r.status_code == 400 and "alert-error" in r.text
+
 def last_purchase(db):
     db.expire_all()
     return db.query(Purchase).order_by(Purchase.id.desc()).first()
@@ -254,7 +259,7 @@ def test_vehicle_stock_number_pointing_at_another_unit_is_rejected(employee_clie
     r = employee_client.post(f"/purchases/{p.id}/edit",
                              data=edit_data(p, stock_number="U-OTHER", amount="1.00"),
                              follow_redirects=False)
-    assert "error=" in r.headers["location"]
+    assert refused(r)
     db.expire_all()
     assert db.query(Unit).filter_by(unit_id="U-OTHER").one().acquisition_cost == Decimal("1000.00")
     assert db.get(Unit, own_unit.id).acquisition_cost == own_cost_before
@@ -277,7 +282,7 @@ def test_category_cannot_cross_the_vehicle_line(employee_client, db):
     r = employee_client.post(f"/purchases/{veh.id}/edit",
                              data=edit_data(veh, category='PARTS - "RTO" car parts (Repair)'),
                              follow_redirects=False)
-    assert "error=" in r.headers["location"]
+    assert refused(r)
 
     unit = make_unit(db, unit_id="U-PARTS", vin="PARTSVIN00000001")
     unit.acquisition_cost = Decimal("500.00")
@@ -288,7 +293,7 @@ def test_category_cannot_cross_the_vehicle_line(employee_client, db):
     r = employee_client.post(f"/purchases/{parts.id}/edit",
                              data=edit_data(parts, category="AUCTION - Purchased Cars (RTO)"),
                              follow_redirects=False)
-    assert "error=" in r.headers["location"]
+    assert refused(r)
     db.expire_all()
     assert db.get(Unit, unit.id).acquisition_cost == Decimal("500.00")
 
@@ -300,7 +305,7 @@ def test_vehicle_cannot_move_between_car_and_golf_cart(employee_client, db):
         f"/purchases/{p.id}/edit",
         data=edit_data(p, category='AUCTION - Purchased Golf Carts - ("Flip")'),
         follow_redirects=False)
-    assert "error=" in r.headers["location"]
+    assert refused(r)
 
 
 def test_parts_purchase_still_links_to_a_matching_unit(employee_client, db):

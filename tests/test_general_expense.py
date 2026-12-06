@@ -104,8 +104,8 @@ def test_payment_source_is_stored_on_the_transaction(client, db):
 @pytest.mark.parametrize("blank", ["", "   "])
 def test_payment_source_is_required_on_a_new_purchase(client, db, blank):
     r = post_expense(client, "PS Vendor Blank", payment_source=blank)
-    assert r.status_code == 303
-    assert r.headers["location"].startswith("/purchases/new?error=")
+    assert r.status_code == 400 and "Payment source is required" in r.text      # the form is shown again...
+    assert 'value="PS Vendor Blank"' in r.text                                  # ...with what was typed kept
     assert purchase_for(db, "PS Vendor Blank") is None
 
 
