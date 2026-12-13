@@ -20,7 +20,7 @@ from app.models.user import User
 from app.models.enums import PurchaseCategory, PurchaseEventAction, ReviewStatus
 from app.services.purchase_service import (
     record_purchase, sync_purchase_transaction, match_unit_by_stock_number, is_vehicle_purchase,
-    payment_source_suggestions, is_editable, check_edit_allowed, mark_reviewed, reopen,
+    payment_source_suggestions, is_editable, check_edit_allowed, mark_reviewed, reopen, amount_restricted,
     add_event, purchase_snapshot, changes_between, stock_link_issue, kept_unlinked_event, keep_unlinked,
     match_expense_vehicle, unit_label, pending_link, confirm_link,
 )
@@ -32,6 +32,7 @@ router = APIRouter()
 PAGE_SIZE = 50
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["stock_link_issue"] = stock_link_issue
+templates.env.globals["amount_restricted"] = amount_restricted
 
 
 def _d(val: str) -> Optional[Decimal]:
@@ -430,7 +431,7 @@ async def update_purchase(
     purchaser: str = Form(...),
     purchase_date: str = Form(...),
     vendor: str = Form(...),
-    amount: str = Form(...),
+    amount: str = Form(""),               # absent when an employee edits a vehicle purchase (V2-01C)
     category: str = Form(...),
     site_location: str = Form(""),
     stock_number: str = Form(""),
@@ -473,6 +474,9 @@ async def update_purchase(
     except ValueError as e:
         return await _refuse(request, db, str(e), purchase)
 
+    if not amount_restricted(purchase, user) and _d(amount) is None:
+        return await _refuse(request, db, "Amount is required.", purchase)
+
     before = purchase_snapshot(purchase)
     v = find_or_create_vendor(vendor, db)
     # A non-vehicle purchase links to a newly-matched unit; it never silently
@@ -485,9 +489,17 @@ async def update_purchase(
     purchase.purchaser = purchaser
     purchase.purchase_date = date.fromisoformat(purchase_date)
     purchase.vendor_id = v.id
-    purchase.amount = _d(amount) or Decimal("0")
-    purchase.shipping_cost = _d(shipping_cost)
-    purchase.other_fees = _d(other_fees)
+    if not amount_restricted(purchase, user):
+        purchase.amount = _d(amount) or Decimal("0")
+        purchase.shipping_cost = _d(shipping_cost)
+        purchase.other_fees = _d(other_fees)
+    else:
+        # V2-01C: an employee doesn't see a vehicle purchase's recorded amount and fees. They may still correct a pending
+        # purchase (business_rules: employees correct pending purchases): a typed figure replaces the recorded one; a
+        # blank keeps it.
+        for field, typed_value in (("amount", amount), ("shipping_cost", shipping_cost), ("other_fees", other_fees)):
+            if _d(typed_value) is not None:
+                setattr(purchase, field, _d(typed_value))
     purchase.category = PurchaseCategory(category)
     purchase.site_location = site_location or None
     purchase.stock_number = stock_number or None

@@ -47,7 +47,7 @@
       {% if candidates %}
       <div class="form-group"><label>Purchases from {{ order.vendor.name }}</label>
         <select name="purchase_pick"><option value="">Choose a purchase</option>
-          {% for p in candidates %}<option value="{{ p.purchase_id }}">{{ p.purchase_id }} · {{ m.when(p.purchase_date) }} · ${{ '%.2f'|format(p.amount) }}</option>{% endfor %}
+          {% for p in candidates %}<option value="{{ p.purchase_id }}">{{ p.purchase_id }} · {{ m.when(p.purchase_date) }}{% if not amount_restricted(p, request.state.user) %} · ${{ '%.2f'|format(p.amount) }}{% endif %}</option>{% endfor %}
         </select></div>
       {% endif %}
       <div class="form-group"><label>{{ 'Or type' if candidates else 'Type' }} the purchase number</label><input type="text" name="purchase_ref" placeholder="PO-0000" autocomplete="off"></div>

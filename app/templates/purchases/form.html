@@ -145,9 +145,14 @@
       </div>
 
       <div class="form-group">
-        <label>Amount ($) *</label>
+        <label>Amount ($){% if not amount_restricted(purchase, request.state.user) %} *{% endif %}</label>
+        {% if amount_restricted(purchase, request.state.user) %}
+        <div id="amount-restricted"><span class="form-hint" data-restricted="1">Recorded amount shown to administrators only</span>
+        <input type="number" step="0.01" min="0" name="amount" value="{{ typed.get('amount', '') if typed is defined and typed else '' }}" placeholder="Blank keeps it; type only to correct"><div class="form-hint">A vehicle's cost is shown to administrators only. Leave the amount and fees blank to keep them as recorded.</div></div>
+        {% else %}
         <input type="number" step="0.01" min="0" name="amount" required
                value="{{ tv('amount', purchase.amount if purchase else '') }}" placeholder="0.00">
+        {% endif %}
       </div>
 
       <div class="form-group">
@@ -204,14 +209,18 @@
 
         <div class="form-group">
           <label>Shipping / Transportation ($)</label>
+          {% if amount_restricted(purchase, request.state.user) %}<span class="form-hint" data-restricted="1">Recorded amount shown to administrators only</span>
+          <input type="number" step="0.01" min="0" name="shipping_cost" value="" placeholder="Leave blank to keep it">{% else %}
           <input type="number" step="0.01" min="0" name="shipping_cost"
-                 value="{{ tv('shipping_cost', purchase.shipping_cost if purchase and purchase.shipping_cost is not none else '') }}" placeholder="0.00">
+                 value="{{ tv('shipping_cost', purchase.shipping_cost if purchase and purchase.shipping_cost is not none else '') }}" placeholder="0.00">{% endif %}
         </div>
 
         <div class="form-group">
           <label>Other Acquisition Fees ($)</label>
+          {% if amount_restricted(purchase, request.state.user) %}<span class="form-hint" data-restricted="1">Recorded amount shown to administrators only</span>
+          <input type="number" step="0.01" min="0" name="other_fees" value="" placeholder="Leave blank to keep it">{% else %}
           <input type="number" step="0.01" min="0" name="other_fees"
-                 value="{{ tv('other_fees', purchase.other_fees if purchase and purchase.other_fees is not none else '') }}" placeholder="0.00">
+                 value="{{ tv('other_fees', purchase.other_fees if purchase and purchase.other_fees is not none else '') }}" placeholder="0.00">{% endif %}
         </div>
       </div>
 
@@ -337,7 +346,11 @@
       {% if e.changes and e.action.value != 'created' %}
       <ul style="margin:4px 0 0 16px;">
         {% for field, change in e.changes.items() %}
+        {% if field in ('amount', 'shipping_cost', 'other_fees') and amount_restricted(purchase, request.state.user) %}
+        <li>{{ field | replace('_', ' ') }}: changed (restricted to administrators)</li>
+        {% else %}
         <li>{{ field | replace('_', ' ') }}: {{ change[0] if change[0] is not none else '—' }} → {{ change[1] if change[1] is not none else '—' }}</li>
+        {% endif %}
         {% endfor %}
       </ul>
       {% endif %}

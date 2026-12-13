@@ -23,6 +23,8 @@ from app.services import shop_service as svc
 
 router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
+from app.services.purchase_service import amount_restricted as _amount_restricted  # noqa: E402 (V2-01C)
+templates.env.globals["amount_restricted"] = _amount_restricted
 
 
 def _get(db: Session, model, pk: int, what: str):

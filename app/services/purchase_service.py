@@ -126,6 +126,19 @@ def is_vehicle_purchase(category: PurchaseCategory) -> bool:
     return category in _VEHICLE_CATEGORIES
 
 
+# Carbon V2-01C (REQ-SO-10: an employee sees no cost of a vehicle). A vehicle purchase's amount and fees are that
+# vehicle's acquisition cost, so only administrators see them once the purchase is saved. The employee who enters a
+# new vehicle purchase types the amount; after saving it is shown to administrators only, and an employee's save of
+# such a purchase keeps the stored amount and fees unchanged.
+RESTRICTED_MONEY_FIELDS = ("amount", "shipping_cost", "other_fees")
+
+
+def amount_restricted(purchase, user) -> bool:
+    """True when this signed-in user may not see this saved purchase's amount and fees."""
+    return bool(purchase is not None and getattr(purchase, "category", None) is not None and is_vehicle_purchase(purchase.category)
+                and not (user is not None and user.is_admin))
+
+
 def is_payment_source_unknown(payment_source: Optional[str]) -> bool:
     return bool(payment_source) and payment_source.strip().lower().startswith("unknown")
 
