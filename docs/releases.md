@@ -44,6 +44,52 @@ Then add a row to the table and a section below, in the same commit as the next 
 | [`v0.3.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.3.0) | 2026-12-05 | so04 | Parts, Shop Readiness, paged Transactions list, Unit Cash Trace; employees can open Parts and Shop Readiness; repeat protection on Record Purchase |
 | [`v0.4.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.4.0) | 2026-12-05 | mp01 | Guided Monthly Preparation (Slice 1a): guided card, preparation settings (off by default), three outcomes for missing records, sign-off with change tracking, CPA workbook; Stage 1 audit fixes |
 | [`v0.4.1`](https://github.com/drew90b/rto-accounting/releases/tag/v0.4.1) | 2026-12-06 | mp01 | CPA workbook fix: an undated Frazer snapshot is listed as not assigned to any month instead of as the month's evidence |
+| [`v0.5.0`](https://github.com/drew90b/rto-accounting/releases/tag/v0.5.0) | 2026-12-13 | mp01 | Purchases link to a vehicle only by an exact identifier; vehicle picker; duplicate-VIN guard on the unit form; Shop Readiness no longer calls an arrived shipment late, and the handoff shows where parts are |
+
+## v0.5.0 (2026-12-13)
+
+**Exact purchase linking, the vehicle picker and the duplicate-VIN guard.** It names the application as deployed on ubuntu-dev on 2026-12-13, at commit `3e3a6065ac6d6250f7ba08487a8bc66eba51c402`, with Alembic revision `mp01` (unchanged). This is a MINOR release: it changes what users see, with no migration.
+
+### What changed in this release (since `v0.4.1`)
+
+- **Purchase linking:** a purchase links to a vehicle only by an exact identifier (unit ID, full VIN or acquisition stock number). A typed number that matches nothing is saved as "not linked" and must be corrected before review. It was previously shown as linked.
+- **Vehicle picker:** Record Purchase has a "Choose vehicle" picker instead of typing the stock number.
+- **Duplicate-VIN guard:** the unit form refuses a VIN that is already on another vehicle.
+- **Shop Readiness:** an arrived shipment is no longer called late, and the sales handoff shows where received parts are stored.
+- **Internal:** enum columns are declared consistently. The database is unchanged.
+
+### Schema (Alembic)
+
+No migration. The schema stays at `mp01`.
+
+### Access
+
+No change. A signed-out visitor is sent to sign-in (checked after deployment).
+
+### Data effect (counts only)
+
+No stored record changes. The Review queue flags 55 existing purchases as "not linked. Correct it before review." These are typed stock numbers that match no vehicle, which v0.4.1 showed as linked. An administrator corrects them by hand.
+
+### Validation
+
+- **Independent QA:** ACCEPT, with no P0 or P1 findings. The P2 and P3 observations are fixed in later candidates.
+- **Full automated suite:** 842 passed and 9 skipped (opt-in PostgreSQL tests), in random order.
+- **Browser acceptance:** 51 checks at 390 px and 1,280 px, plus 66 integration checks, on disposable PostgreSQL with synthetic accounts. All passed.
+- **Rehearsal:** this code ran against a restored copy of the 2026-12-12 backup with schema `mp01`. Sixteen key pages returned 200. The copy was then dropped.
+- **Before deploying:** the 2026-12-13 backup passed its checksums, and its offsite copy was uploaded and checked.
+- **After deploying:** `/login` answered 200, protected pages sent a signed-out visitor to sign-in, and the service journal showed no errors.
+
+### Deployment status
+
+Deployed to ubuntu-dev on 2026-12-13: `main` was fast-forwarded from `7ebf709` to `3e3a606`, and `rto-web` was restarted through systemd at 14:26:15 UTC. The tag is on the documentation commit that follows; the running code is identical to it.
+
+### Rollback
+
+Return to `v0.4.1` code and restart. No schema step is needed.
+
+### Still open
+
+- The 55 "not linked" purchases need correcting. Link proposals arrive in the next release, which is awaiting QA.
 
 ## v0.4.1 (2026-12-06)
 
