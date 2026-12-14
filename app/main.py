@@ -8,7 +8,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import config
-from app.auth import require_user, require_admin
+from app.auth import require_user, require_admin, safe_next
 from app.csrf import OriginCheckMiddleware
 from app.database import get_db
 from app.models.user import User
@@ -41,6 +41,13 @@ app.add_middleware(
     same_site="lax",
     https_only=config.SESSION_COOKIE_SECURE,
 )
+
+# Public listener only (D-APP-52): when Cloudflare Access is configured, it is the outermost check, so nothing reaches the
+# app without a valid Access token. Half a configuration is refused at start rather than running unprotected.
+from app.cf_access import AccessMiddleware, check_settings  # noqa: E402
+if check_settings(config.CF_ACCESS_TEAM_DOMAIN, config.CF_ACCESS_AUD, config.SESSION_COOKIE_SECURE):
+    app.add_middleware(AccessMiddleware, team_domain=config.CF_ACCESS_TEAM_DOMAIN, audience=config.CF_ACCESS_AUD,
+                       deny_prefixes=config.PUBLIC_DENY_PREFIXES, certs_url=config.CF_ACCESS_CERTS_URL)
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
@@ -97,7 +104,7 @@ async def http_error(request: Request, exc: StarletteHTTPException):
 @app.get("/", response_class=HTMLResponse)
 def dashboard(request: Request, db: Session = Depends(get_db), user: User = Depends(require_user)):
     if not user.is_admin:
-        return RedirectResponse(url="/purchases/new", status_code=303)
+        return RedirectResponse(url=safe_next(config.EMPLOYEE_HOME), status_code=303)
     from app.models.exception_record import ExceptionRecord
     from app.models.lease_account import LeaseAccount
     from app.models.enums import ExceptionStatus

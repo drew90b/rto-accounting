@@ -1,0 +1,25 @@
+# Public employee listener (D-APP-52; docs/public_access.md). NOT INSTALLED until Drew approves.
+# Same code, same database and same storage as rto-web, but bound to 127.0.0.1 only: the one thing that can reach it is
+# cloudflared on this machine. Its environment file adds the public settings (HTTPS-only cookies, the public origin and the
+# Cloudflare Access team domain and AUD); rto-web on the Tailscale address is unchanged.
+[Unit]
+Description=RTO web app, public listener for Cloudflare Tunnel (loopback only)
+Wants=postgresql.service
+After=postgresql.service network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=drew
+Group=drew
+WorkingDirectory=/home/drew/projects/rto
+EnvironmentFile=/home/drew/projects/rto/.env
+EnvironmentFile=/home/drew/projects/rto/.env.public
+ExecStart=/home/drew/projects/rto/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

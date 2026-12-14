@@ -1,0 +1,11 @@
+# Cloudflare Tunnel ingress (D-APP-52; docs/public_access.md). EXAMPLE ONLY: nothing is published until Drew approves.
+# The tunnel connects outbound; no inbound port is opened. Only the public listener is routed; every other host
+# and path gets 404 from cloudflared itself. Never add PostgreSQL, SSH, the owner preview, QA or benchmark services here.
+tunnel: <TUNNEL-UUID>
+credentials-file: /etc/cloudflared/<TUNNEL-UUID>.json
+ingress:
+  - hostname: <app.your-domain>
+    service: http://127.0.0.1:8010
+    originRequest:
+      httpHostHeader: <app.your-domain>
+  - service: http_status:404

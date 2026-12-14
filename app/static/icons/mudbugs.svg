@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Mudbugs RTO">
+  <rect width="512" height="512" rx="112" fill="#1a2332"/>
+  <rect x="56" y="56" width="400" height="400" rx="84" fill="none" stroke="#c2410c" stroke-width="10"/>
+  <text x="256" y="318" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="230" fill="#ffffff" letter-spacing="-8">MB</text>
+  <text x="256" y="392" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="54" fill="#f59e0b" letter-spacing="14">RTO</text>
+</svg>
