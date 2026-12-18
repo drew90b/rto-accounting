@@ -157,7 +157,7 @@ A purchase transaction with no `unit_id`, no `repair_job_id`, and `transaction_t
 
 ### Access and attribution rules (purchases)
 - Everyone signs in individually. Roles are `admin` and `employee`. Accounts are managed only from the command line.
-- An employee can enter purchases, attach receipts, search and view all purchases, and correct **pending** purchases. Everything else (review, reopen, exports, the document list, every other module) is administrator-only. This is enforced on the server.
+- An employee can enter purchases, attach receipts, search and view all purchases, and correct **pending** purchases. The amount, fees and receipt of a saved **vehicle (auction) purchase** are shown to administrators only, because they are the vehicle's cost (REQ-SO-10; V2-01C, CQ-005; Drew, 2026-12-18). An employee may still attach that receipt. Everything else (review, reopen, exports, the document list, every other module) is administrator-only. This is enforced on the server.
 - Who **made** the purchase (`purchaser`, typed) is separate from who **entered** it and who **reviewed** it (`entered_by_user_id`, `reviewed_by_user_id`, taken from the signed-in user, never from a form).
 - A reviewed (or approved) purchase cannot be edited by anyone, including a late receipt. An admin reopens it with a required reason, it is corrected, then reviewed again. The reviewer is cleared on reopen; the history keeps the earlier reviewer and the reason.
 - A unit's `acquisition_cost` is changed by an edit only if that purchase created the unit (`purchases.created_unit`). Being the only purchase linked to a unit proves nothing about who set its cost. A purchase that matched an existing unit, or any historical purchase, never overwrites it; when its total differs, the review queue shows "Unit cost not changed" so someone decides, and the unit's cost can be corrected on the unit itself.
@@ -281,7 +281,7 @@ open → dismissed  (use sparingly; requires a note)
 ## 10. Document Rules
 
 ### Rules
-- Receipts and supporting documents are stored on disk under `storage/receipts/{record_type}/{record_id}/`, each under a random file name; the original name is kept in the database for display. An employee can download only receipts linked to purchases.
+- Receipts and supporting documents are stored on disk under `storage/receipts/{record_type}/{record_id}/`, each under a random file name; the original name is kept in the database for display. An employee can download only receipts linked to purchases, and not the receipt of a vehicle (auction) purchase; that is checked when the file is requested, so older attachments and direct links are covered.
 - The database stores metadata only — file path, original filename, upload date, uploader, and notes.
 - A document may be linked to any of: `transaction`, `unit`, `repair_job`, `sale`, `lease_account`, `payment`.
 - There is no limit on the number of documents per record.

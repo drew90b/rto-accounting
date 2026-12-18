@@ -310,7 +310,9 @@
       {% if purchase %}
       <div class="form-group form-full">
         <label>Current Receipt</label>
-        {% if receipt %}
+        {% if receipt and amount_restricted(purchase, request.state.user) %}
+        <div class="form-hint" data-restricted="1">Receipt attached. It shows the vehicle's cost, so only administrators can open it.</div>
+        {% elif receipt %}
         <div><a href="/documents/{{ receipt.id }}/download" class="btn btn-sm btn-secondary" target="_blank">View Receipt ({{ receipt.original_filename }})</a></div>
         {% else %}
         <div class="form-hint">No receipt attached yet.</div>
