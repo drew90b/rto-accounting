@@ -131,3 +131,44 @@ def test_signed_out_visitors_get_nothing(anon_client, client, db):
     doc = receipt_of(db, last_purchase(db))
     r = anon_client.get(f"/documents/{doc.id}/download", follow_redirects=False)
     assert r.status_code in (303, 401) and INVOICE not in r.content
+
+
+PRICED = "auction-invoice-total-7312.43.pdf"
+
+
+@pytest.mark.parametrize("category", AUCTION)
+def test_history_hides_a_price_bearing_receipt_name_from_employees_cq006(client, employee_client, db, category):
+    """Codex CQ-006: the receipt's file name can carry the price; employees see only that a receipt was attached, before
+    and after a replacement and after review, including events recorded before this rule. Administrators see the name."""
+    n = 50 + AUCTION.index(category)
+    vehicle_with_receipt(client, category, n, name="first.pdf")
+    p = last_purchase(db)
+    vin = p.unit.vin_serial
+
+    def attach(name):
+        r = client.post(f"/purchases/{p.id}/edit", data=edit_data(p, vin=vin, shipping_cost="245.11", other_fees="31.12"),
+                        files={"receipt": (name, io.BytesIO(INVOICE), "application/pdf")}, follow_redirects=False)
+        assert r.status_code == 303, r.text[:300]
+
+    attach(PRICED)
+    attach("plain.pdf")
+    assert client.post(f"/purchases/{p.id}/reviewed", follow_redirects=False).status_code == 303
+    emp = employee_client.get(f"/purchases/{p.id}/edit").text
+    assert "7312" not in emp and PRICED not in emp and "plain.pdf" not in emp and "first.pdf" not in emp
+    assert emp.count("receipt: attached (file name restricted to administrators)") == 3      # on create, then two replacements
+    adm = client.get(f"/purchases/{p.id}/edit").text
+    assert PRICED in adm and "plain.pdf" in adm
+
+
+def test_an_ordinary_receipt_name_stays_visible_in_history(employee_client, db):
+    r = employee_client.post("/purchases/new", data={"purchaser": "Jane Doe", "purchase_date": "2026-09-10", "vendor": "AutoZone",
+                                                     "amount": "125.50", "category": 'PARTS - "RTO" car parts (Repair)',
+                                                     "site_location": "Eunice", "stock_number": "", "mileage": "",
+                                                     "description": "Brake pads", "entered_by": "", "payment_source": "Cash"},
+                             follow_redirects=False)
+    assert r.status_code == 303
+    p = last_purchase(db)
+    data = edit_data(p)
+    assert employee_client.post(f"/purchases/{p.id}/edit", data=data, files={"receipt": ("brake-pads.jpg", io.BytesIO(b"j"), "image/jpeg")},
+                                follow_redirects=False).status_code == 303
+    assert "brake-pads.jpg" in employee_client.get(f"/purchases/{p.id}/edit").text

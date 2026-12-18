@@ -350,6 +350,9 @@
         {% for field, change in e.changes.items() %}
         {% if field in ('amount', 'shipping_cost', 'other_fees') and amount_restricted(purchase, request.state.user) %}
         <li>{{ field | replace('_', ' ') }}: changed (restricted to administrators)</li>
+        {% elif field == 'receipt' and amount_restricted(purchase, request.state.user) %}
+        {# CQ-005/CQ-006: a vehicle purchase's receipt file name can carry its price, so employees see only that one was attached #}
+        <li>receipt: attached (file name restricted to administrators)</li>
         {% else %}
         <li>{{ field | replace('_', ' ') }}: {{ change[0] if change[0] is not none else '—' }} → {{ change[1] if change[1] is not none else '—' }}</li>
         {% endif %}
