@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Help Build Your Workday{% endblock %}
+{% block content %}
+<div class="mr-page lsw-page wd-page" id="wd-overview">
+<div class="page-header"><div><h1 class="page-title">Help Build Your Workday</h1>
+  <div class="form-hint">{{ pr.count }} of {{ Q|length }} questions answered</div></div></div>
+<div class="wd-progress" aria-hidden="true"><span style="width: {{ (pr.count * 100 / (Q|length))|round|int }}%"></span></div>
+{% if msg %}<div class="alert alert-success" role="status">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+{% if not pr.count and not rows %}
+<div class="card" id="wd-intro">
+  <p><strong>You know your job better than anyone.</strong> Ten short questions about what you actually do, one at a time. Speak or type; a few words is enough.</p>
+  <p class="form-hint">Your answers become a <em>proposed</em> standard work for management to review. Nothing becomes official unless it is assigned to you and you accept it. Tell us about work management may not know you do, and anything that could be eliminated or automated: we would rather remove waste than standardize it.</p>
+  <p class="form-hint">This is about improving how the business runs, not about rating anyone. Management answers these questions too.</p>
+  <div class="wd-nav"><a class="btn btn-primary wd-big" href="/my-responsibilities/workday/q/{{ pr.next_key or Q[0].key }}" id="wd-start">Start</a></div>
+  <form method="post" action="/my-responsibilities/workday/later" class="wd-nav"><button class="btn btn-secondary" type="submit" id="wd-later">Not now</button> <a class="btn btn-secondary" href="/purchases/new">New purchase</a></form>
+</div>
+{% else %}
+{% if pr.next_key %}<div class="wd-nav"><a class="btn btn-primary wd-big" href="/my-responsibilities/workday/q/{{ pr.next_key }}" id="wd-continue">Continue where you left off</a></div>{% endif %}
+<ol class="wd-items" id="wd-list" style="margin-top:12px;">{% for q in Q %}{% set st = pr.answered[q.key] %}
+  <li><span><a href="/my-responsibilities/workday/q/{{ q.key }}">{{ q.text }}</a><br><small class="form-hint">{% if st == 'items' %}{{ rows|selectattr('question', 'equalto', q.key)|list|length }} thing(s){% elif st == 'nothing' %}nothing for this one{% else %}not answered yet{% endif %}</small></span>
+  <span class="badge {{ 'pilot-verified' if st else 'pilot-unassigned' }}" style="flex:0 0 auto;">{{ 'Done' if st else 'To do' }}</span></li>{% endfor %}</ol>
+{% if rows %}
+<section class="card" id="wd-send">
+  <h2 class="card-title">Your proposed standard work</h2>
+  <p class="form-hint">Generated from your answers{% if minutes %}: about {{ minutes // 60 }} h {{ minutes % 60 }} min of planned work per working day{% endif %}. Management reviews it as a suggestion; nothing changes your assignments.</p>
+  {% if proposal %}<p class="form-hint">Sent as <a href="/my-responsibilities/s/{{ proposal.id }}">{{ proposal.proposal_id }}</a> ({{ status[pview.status] }}){% if pr.unsent %} · {{ pr.unsent }} change(s) since then{% endif %}.</p>{% endif %}
+  {% if not proposal or pr.unsent %}<form method="post" action="/my-responsibilities/workday/send"><button class="btn btn-primary wd-big" type="submit" id="wd-send-btn">{{ 'Send the changes to management' if proposal else 'Send to management' }}</button></form>{% endif %}
+  {% if not pr.next_key %}{% else %}<p class="form-hint">You can send now and add the rest later: each new send adds a version; management sees them all.</p>{% endif %}
+</section>
+{% endif %}
+<p class="form-hint"><a href="/my-responsibilities/">My Responsibilities</a> · <a href="/my-day/">My Day</a> · <a href="/purchases/new">New purchase</a></p>
+{% endif %}
+</div>
+{% endblock %}

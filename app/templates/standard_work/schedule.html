@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Operating days{% endblock %}
+{% macro days(name, current, idp) %}<fieldset class="wd-chips"><legend>{{ name }}</legend>{% for i in range(7) %}<label><input type="checkbox" name="days" value="{{ i }}" {% if current and (i|string) in current %}checked{% endif %} id="{{ idp }}-{{ i }}"><span>{{ names[i][:3] }}</span></label>{% endfor %}</fieldset>{% endmacro %}
+{% block content %}
+<div class="shop-page lsw-page wd-page">
+<div class="page-header"><div><h1 class="page-title">Operating days</h1>
+  <div class="form-hint">When standard work is due. Holidays come from the business calendar. The accounting close calendar is separate and does not change.</div></div></div>
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<form method="post" action="/standard-work/schedule" class="card shop-form" id="business-days">
+  <h2 class="card-title">The business is open: {{ label(business) }}</h2>
+  {{ days('Operating days', business, 'b') }}
+  <div class="form-group"><label for="b-note">Why</label><input id="b-note" name="note" maxlength="300" required placeholder="For example: the shop opens Saturdays from January"></div>
+  <button class="btn btn-primary" type="submit">Save operating days</button>
+</form>
+<form method="post" action="/standard-work/schedule" class="card shop-form" id="person-days">
+  <h2 class="card-title">One person's working days</h2>
+  <p class="form-hint">On a day the business is open but the person is not scheduled, their backup covers, as for a day away. Leave every day unticked to put them back on the business's days.</p>
+  <div class="form-group"><label for="p-user">Person</label><select id="p-user" name="user_id" required><option value="">Choose</option>{% for u in people %}<option value="{{ u.id }}">{{ u.display_name }}{% if personal.get(u.id) %} ({{ label(personal[u.id]) }}){% endif %}</option>{% endfor %}</select></div>
+  {{ days('Works on', '', 'p') }}
+  <div class="form-group"><label for="p-note">Why</label><input id="p-note" name="note" maxlength="300" required placeholder="For example: works Tuesday to Saturday"></div>
+  <button class="btn btn-secondary" type="submit">Save this person's days</button>
+</form>
+<section class="card"><h2 class="card-title">History</h2>
+{% if history %}<ul class="sw-items">{% for h in history %}<li>{{ h.created_at.strftime('%b %-d') }}: {{ h.user.display_name if h.user else 'Business' }} → {{ label(h.weekdays) if h.weekdays else "back to the business's days" }} · {{ h.note }} <span class="form-hint">({{ h.set_by.display_name }})</span></li>{% endfor %}</ul>{% else %}<p class="form-hint">Nothing saved: Monday to Friday.</p>{% endif %}
+</section>
+</div>
+{% endblock %}

@@ -3,9 +3,11 @@
 <div class="card sw-card sw-{{ ev.state }}" id="sw-card-{{ r.key }}">
   <div class="sw-head">
     <strong>{{ r.title }}</strong>
-    <span class="badge sw-badge-{{ ev.state }}">{{ states[ev.state] }}</span>
+    {% set PL = {'unassigned': 'Unassigned', 'proposed': 'Proposed', 'accepted': 'Accepted', 'blocked': 'Blocked', 'overdue': 'Overdue', 'verified': 'Completed and verified'} %}
+    {% if c.pilot in ('accepted', 'blocked', 'overdue', 'verified') %}<span class="badge pilot-{{ c.pilot }}">{{ PL[c.pilot] }}</span>{% if ev.state == 'off_day' %} <span class="badge sw-badge-off_day">{{ states[ev.state] }}</span>{% endif %}
+    {% else %}<span class="badge pilot-{{ c.pilot }}">{{ 'Not yet accepted' if c.pilot == 'proposed' else PL[c.pilot] }}</span>{% if ev.state == 'overdue' or ev.items|selectattr('late')|rejectattr('done')|list %} <span class="badge pilot-exception">Business exception</span>{% endif %}{% endif %}
     {% if c.role == 'backup' %}<span class="badge badge-gray">Backing up {{ c.a.person.display_name }}</span>{% endif %}
-    {% if c.role == 'covering' %}<span class="badge badge-orange">Covering for {{ c.a.person.display_name }} (away today)</span>{% endif %}
+    {% if c.role == 'covering' %}<span class="badge badge-orange">Covering for {{ c.a.person.display_name }} (off today)</span>{% endif %}
     {% if c.a and c.a.provisional %}<span class="badge badge-purple">Proposed</span>{% endif %}
   </div>
   <div class="form-hint">{{ {'daily': 'Daily', 'weekly': 'Weekly', 'monthly': 'Monthly', 'event': 'When it happens'}[r.frequency] }} · due {{ ev.due_at.strftime('%a %-I:%M %p') if ev.due_at else '' }}{% if ev.items %} · {{ ev.done_count }} of {{ ev.items|length }} done{% endif %}</div>

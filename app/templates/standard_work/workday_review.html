@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Workday review{% endblock %}
+{% macro who_item(u, it) %}<li><strong>{{ u.display_name }}</strong>: {{ it.text }}{% if it.minutes %} <span class="form-hint">· about {{ it.minutes }} min</span>{% endif %} <span class="form-hint">· {{ Q[it.question].text|lower|replace('?', '') }}</span></li>{% endmacro %}
+{% block content %}
+<div class="shop-page lsw-page wd-review">
+<div class="page-header"><div><h1 class="page-title">Workday review</h1>
+  <div class="form-hint">Everyone's Help Build Your Workday answers, side by side. It describes the operating system (gaps, overlaps, waits, waste), not anyone's performance.</div></div></div>
+<p class="lsw-jump"><a class="btn btn-secondary btn-sm" href="#people">People</a> <a class="btn btn-secondary btn-sm" href="#missing">Missing</a> <a class="btn btn-secondary btn-sm" href="#duplicates">Duplicates</a> <a class="btn btn-secondary btn-sm" href="#unclear">Ownership</a> <a class="btn btn-secondary btn-sm" href="#workload">Workload</a> <a class="btn btn-secondary btn-sm" href="#dependencies">Dependencies</a> <a class="btn btn-secondary btn-sm" href="#waste">Eliminate / automate</a> <a class="btn btn-secondary btn-sm" href="#delays">Management delays</a></p>
+
+<section class="card" id="people"><h2 class="card-title">Who has answered</h2>
+<p class="form-hint">Management completes it too (D-APP-63). Minutes per day are what each person described: daily work, plus weekly / 5 and monthly / 21.</p>
+<table class="wd-table"><thead><tr><th>Person</th><th>Answered</th><th>Sent</th><th>Planned / day</th><th>Unplanned, 14 days</th></tr></thead><tbody>
+{% for u, pr, m, up in rv.people %}<tr><td>{{ u.display_name }}{% if u.is_admin %} <span class="badge badge-gray">management</span>{% endif %}</td><td>{{ pr.count }} of {{ total }}</td><td>{% if pr.proposal_pk %}<a href="/standard-work/feedback/{{ pr.proposal_pk }}">{{ 'yes' if not pr.unsent else 'yes, ' ~ pr.unsent ~ ' change(s) since' }}</a>{% else %}not yet{% endif %}</td><td>{{ (m // 60) ~ ' h ' ~ (m % 60) ~ ' min' if m else '—' }}</td><td>{{ (up / 60)|round(1) }} h</td></tr>{% endfor %}
+</tbody></table></section>
+
+<section class="card" id="missing"><h2 class="card-title">Missing responsibilities ({{ rv.missing|length }})</h2>
+<p class="form-hint">Recurring work people described that no standard work responsibility covers yet. Decide: make it standard, give it to someone else, or eliminate it.</p>
+{% if rv.missing %}<ul class="sw-items">{% for u, it in rv.missing %}{{ who_item(u, it) }}{% endfor %}</ul>{% else %}<p class="form-hint">None found yet.</p>{% endif %}
+{% if rv.unknown_to_mgmt %}<h3>Work management may not know about ({{ rv.unknown_to_mgmt|length }})</h3><ul class="sw-items">{% for u, it in rv.unknown_to_mgmt %}{{ who_item(u, it) }}{% endfor %}</ul>{% endif %}
+</section>
+
+<section class="card" id="duplicates"><h2 class="card-title">Duplicate responsibilities ({{ rv.duplicates|length }})</h2>
+<p class="form-hint">The same work described by two or more people (matched on the words used: check each).</p>
+{% for g in rv.duplicates %}<ul class="sw-items" style="border-left:3px solid #f59e0b;padding-left:8px;">{% for u, it in g %}{{ who_item(u, it) }}{% endfor %}</ul>{% else %}<p class="form-hint">None found.</p>{% endfor %}
+</section>
+
+<section class="card" id="unclear"><h2 class="card-title">Unclear ownership ({{ rv.unclear|length }})</h2>
+{% if rv.unclear %}<ul class="sw-items">{% for t, u in rv.unclear %}<li><a href="{{ u }}">{{ t }}</a></li>{% endfor %}</ul>{% else %}<p class="form-hint">Every responsibility has an official, accepted owner and a backup.</p>{% endif %}
+</section>
+
+<section class="card" id="workload"><h2 class="card-title">Workload</h2>
+<p class="form-hint">Median described: {{ (rv.workload.median // 60) ~ ' h ' ~ (rv.workload.median % 60) ~ ' min' if rv.workload.median else 'not enough answers yet' }} per working day. Flagged: more than 1.5 times the median, or more than 8 hours.</p>
+{% if rv.workload.high %}<ul class="sw-items">{% for u, m in rv.workload.high %}<li><strong>{{ u.display_name }}</strong>: about {{ m // 60 }} h {{ m % 60 }} min of planned work per day</li>{% endfor %}</ul>{% endif %}
+{% if rv.workload.none %}<p class="form-hint">Answered without any times: {% for u in rv.workload.none %}{{ u.display_name }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+</section>
+
+<section class="card" id="dependencies"><h2 class="card-title">Dependencies between people ({{ rv.dependencies|length }})</h2>
+<p class="form-hint">Who waits on, or has to remind, whom. The person most waited on may be a constraint.</p>
+{% if rv.dependencies %}<ul class="sw-items">{% for a, b, its in rv.dependencies %}<li><strong>{{ a.display_name }} → {{ b.display_name }}</strong> ({{ its|length }}): {% for it in its %}{{ it.text }}{% if not loop.last %}; {% endif %}{% endfor %}</li>{% endfor %}</ul>{% else %}<p class="form-hint">None named yet.</p>{% endif %}
+</section>
+
+<section class="card" id="waste"><h2 class="card-title">Eliminate before standardizing or automating</h2>
+<h3>Could be eliminated ({{ rv.eliminate|length }})</h3>{% if rv.eliminate %}<ul class="sw-items">{% for u, it in rv.eliminate %}{{ who_item(u, it) }}{% endfor %}</ul>{% else %}<p class="form-hint">None yet.</p>{% endif %}
+<h3>Could be automated ({{ rv.automate|length }})</h3>{% if rv.automate %}<ul class="sw-items">{% for u, it in rv.automate %}{{ who_item(u, it) }}{% endfor %}</ul>{% else %}<p class="form-hint">None yet.</p>{% endif %}
+</section>
+
+<section class="card" id="delays"><h2 class="card-title">Management-created delays ({{ rv.mgmt_delays|length }})</h2>
+<p class="form-hint">People waiting on management, late answers to suggestions, and open requests for support.</p>
+{% if rv.mgmt_delays %}<ul class="sw-items">{% for t, u in rv.mgmt_delays %}<li><a href="{{ u }}">{{ t }}</a></li>{% endfor %}</ul>{% else %}<p class="form-hint">None found.</p>{% endif %}
+{% if rv.support %}<h3>What people say management could do ({{ rv.support|length }})</h3><ul class="sw-items">{% for u, it in rv.support %}{{ who_item(u, it) }}{% endfor %}</ul>{% endif %}
+</section>
+<p class="form-hint">Nothing on this page assigns work. To act: answer the person's suggestion, assign on <a href="/standard-work/">Standard work</a>, or revise a procedure.</p>
+</div>
+{% endblock %}

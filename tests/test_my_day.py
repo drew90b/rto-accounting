@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 
 from app.models.enums import ReviewStatus
 from app.models.monthly_review import ReviewIssueEvent
+from app.services import lsw_service as ls
 from app.services import standard_work_service as svc
 from tests.test_my_actions import assign as assign_issue, today  # noqa: F401  (autouse calendar fixture)
 from tests.test_standard_work import DEV_LINE, assign, loc, user
@@ -29,6 +30,12 @@ def test_a_note_alone_never_completes_a_question_progress_needs_the_next_date(ad
     late = assign_issue(admin_client, db, emp, due_date="2026-11-05", title="Where is the October bank statement?")
     due = assign_issue(admin_client, db, emp, due_date="2026-11-09", title="Who signed the Nov 3 deposit slip?")
     soon = assign_issue(admin_client, db, emp, due_date="2026-11-12", title="Is the trailer insured?")
+    d = svc.day(db, emp, NOW)                                # LSW-3: not accepted yet, so shown but never overdue
+    assert not d["overdue"] and [e.label for e in d["proposed"] if "past due" in e.detail] == [f"{late.issue_id}: {late.title}"]
+    svc.assign(db, admin, "review_questions", admin.id, "", "", "17:00")
+    db.commit()
+    ls.respond(db, emp, "review_questions", "accepted")      # the owner accepts their part of the responsibility
+    db.commit()
     d = svc.day(db, emp, NOW)
     assert [e.label for e in d["overdue"]] == [f"{late.issue_id}: {late.title}"]
     assert [e.label for e in d["due"]] == [f"{due.issue_id}: {due.title}"]

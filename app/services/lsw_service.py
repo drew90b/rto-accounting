@@ -34,7 +34,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.lsw import (LswAbsence, LswAssignmentResponse, LswProposal, LswProposalEvent, LswProposalRevision,
-                            LswUnplannedWork)
+                            LswSchedule, LswUnplannedWork)
 from app.models.user import User
 from app.services import business_calendar as bc
 
@@ -52,7 +52,9 @@ KINDS = {
     "support": "Support needed from management",
     "problem": "A problem",
     "idea": "Another idea",
+    "workday": "My workday: proposed standard work (Help Build Your Workday)",
 }
+GENERATED_KINDS = ("workday",)    # made by the app from a person's answers, not chosen on the suggestion form
 UNPLANNED_CATEGORIES = {
     "customer": "Customer or walk-in",
     "vehicle": "Vehicle or shop",
@@ -149,13 +151,89 @@ def _local_date(dt: Optional[datetime]) -> Optional[date]:
 
 
 def workdays_between(start: date, end: date) -> int:
-    """Workdays after `start` up to and including `end` (0 if end <= start)."""
+    """Operating days after `start` up to and including `end` (0 if end <= start)."""
     n, d = 0, start
     while d < end:
         d += timedelta(days=1)
-        if bc.is_workday(d):
+        if operating_day(d):
             n += 1
     return n
+
+
+# --- operating days and personal schedules (LSW-3, D-APP-63) ------------------------------------------------------------
+# Standard work runs on the business's OPERATING days (default Monday to Friday; an administrator can add Saturday or any
+# day), less the business calendar's holidays. A person may have their own working days; on a day the business is open but
+# they are not scheduled, their backup covers, exactly as for a day away. The accounting close calendar (Monthly Review
+# workday numbers) is separate and does not change when the shop opens on Saturdays.
+
+DEFAULT_OPERATING = "01234"
+DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_SCHED = {"business": DEFAULT_OPERATING, "people": {}}
+
+
+def sync_schedules(db: Session) -> dict:
+    """Put the newest saved operating days and personal schedules in force (cheap; called by the pages that use them)."""
+    business, people = DEFAULT_OPERATING, {}
+    for r in db.query(LswSchedule).order_by(LswSchedule.id).all():
+        if r.user_id is None:
+            business = r.weekdays or DEFAULT_OPERATING
+        elif r.weekdays:
+            people[r.user_id] = r.weekdays
+        else:
+            people.pop(r.user_id, None)
+    _SCHED["business"], _SCHED["people"] = business, people
+    return _SCHED
+
+
+def days_for(user_id: Optional[int] = None) -> str:
+    return (_SCHED["people"].get(user_id) if user_id else None) or _SCHED["business"]
+
+
+def days_label(days: str) -> str:
+    names = [DAY_NAMES[int(c)][:3] for c in sorted(days)]
+    if days == "01234":
+        return "Monday to Friday"
+    if days == "012345":
+        return "Monday to Saturday"
+    return ", ".join(names)
+
+
+def operating_day(d: date, user_id: Optional[int] = None) -> bool:
+    """Open for business on d (and, given a person, they are scheduled to work)."""
+    return bc.holiday_name(d) is None and str(d.weekday()) in _SCHED["business"] and str(d.weekday()) in days_for(user_id)
+
+
+def set_schedule(db: Session, admin: User, who: Optional[User], weekdays, note: str) -> LswSchedule:
+    """who=None sets the business's operating days. For a person, an empty list returns them to the business's days."""
+    if not getattr(admin, "is_admin", False):
+        raise LswError("Only an administrator sets operating days and schedules.")
+    days = "".join(sorted({str(int(x)) for x in (weekdays or []) if str(x).isdigit() and 0 <= int(x) <= 6}))
+    if who is None and not days:
+        raise LswError("Choose at least one operating day.")
+    note = _text(note, 300)
+    if not note:
+        raise LswError("Say why (for example: the shop opens Saturdays from January).")
+    row = LswSchedule(user_id=who.id if who else None, weekdays=days or None, note=note, set_by_user_id=admin.id)
+    db.add(row)
+    db.flush()
+    sync_schedules(db)
+    return row
+
+
+def schedule_history(db: Session) -> list:
+    return db.query(LswSchedule).order_by(LswSchedule.id.desc()).all()
+
+
+def off(db: Session, user_id: Optional[int], day_: date) -> Optional[str]:
+    """Why this person is not working today although the business is open (away, or not scheduled), or None."""
+    if user_id is None:
+        return None
+    a = away(db, user_id, day_)
+    if a is not None:
+        return "away" + (f" ({a.note})" if a.note else "")
+    if operating_day(day_) and not operating_day(day_, user_id):
+        return f"not scheduled on {DAY_NAMES[day_.weekday()]}s"
+    return None
 
 
 def view(p: LswProposal, today: date) -> View:
@@ -198,7 +276,8 @@ def _revision_fields(form: dict) -> dict:
     title = _text(form.get("title"), 200)
     if len(title) < 3:
         raise LswError("Give the suggestion a short title.")
-    return dict(title=title, detail=_text(form.get("detail"), 4000), frequency=_text(form.get("frequency"), 40) or None,
+    limit = 12000 if form.get("kind") in GENERATED_KINDS else 4000
+    return dict(title=title, detail=_text(form.get("detail"), limit), frequency=_text(form.get("frequency"), 40) or None,
                 timing=_text(form.get("timing"), 80) or None,
                 est_minutes=_int(form.get("est_minutes"), 1, 2400, "Minutes"),
                 dependencies=_text(form.get("dependencies"), 2000) or None, resources=_text(form.get("resources"), 2000) or None)
@@ -295,12 +374,14 @@ def act(db: Session, admin: User, p: LswProposal, action: str, note: str = "", d
 
 
 def mine(db: Session, user: User, today: date) -> list:
+    sync_schedules(db)
     rows = db.query(LswProposal).filter(LswProposal.author_user_id == user.id).order_by(LswProposal.id.desc()).all()
     return [view(p, today) for p in rows]
 
 
 def inbox(db: Session, today: date) -> list:
     """Every suggestion, those waiting on management first (oldest first), then waiting on the author, deferred, closed."""
+    sync_schedules(db)
     order = {"awaiting_management": 0, "acknowledged": 0, "awaiting_author": 1, "deferred": 2, "rejected": 3, "approved": 4,
              "withdrawn": 5}
     vs = [view(p, today) for p in db.query(LswProposal).order_by(LswProposal.id).all()]
@@ -373,9 +454,10 @@ def my_response(db: Session, a, user: User) -> Optional[LswAssignmentResponse]:
 
 def respond(db: Session, user: User, key: str, response: str, note: str = "") -> LswAssignmentResponse:
     from app.services import standard_work_service as sw
-    sw.get(key)
+    r = sw.get(key)
     a = sw.assignment(db, key)
-    if a is None or user.id not in (a.person_user_id, a.backup_user_id):
+    owns_part = r.per_owner and a is not None and not a.provisional and sw.owns_items(db, key, user)
+    if a is None or (user.id not in (a.person_user_id, a.backup_user_id) and not owns_part):
         raise LswError("You can answer only an assignment that names you.")
     note = _text(note, 4000)
     proposal = None

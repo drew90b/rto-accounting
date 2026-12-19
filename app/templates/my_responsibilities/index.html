@@ -9,15 +9,17 @@
 {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
 <p class="lsw-jump"><a href="#suggest" class="btn btn-secondary btn-sm">Suggest</a> <a href="#unplanned" class="btn btn-secondary btn-sm">Log unplanned work</a> <a href="#away" class="btn btn-secondary btn-sm">Days away</a> <a href="/purchases/new" class="btn btn-secondary btn-sm">New purchase</a></p>
 
+{% if wd and wd.count < wd_total %}<div class="card lsw-card" id="wd-card"><strong>Help Build Your Workday</strong> · {{ wd.count }} of {{ wd_total }} answered<p class="form-hint">Ten short questions about what you really do. Your answers become a proposal for management, never an assignment.</p><a class="btn btn-primary btn-sm" href="/my-responsibilities/workday/{% if wd.next_key and wd.count %}q/{{ wd.next_key }}{% endif %}">{{ 'Continue' if wd.count else 'Start' }}</a></div>
+{% elif wd %}<p class="form-hint" id="wd-card"><a href="/my-responsibilities/workday/">Help Build Your Workday</a>: all {{ wd_total }} answered{% if wd.unsent %}, {{ wd.unsent }} change(s) not sent yet{% endif %}.</p>{% endif %}
 <section id="assigned"><h2 class="card-title">Assigned to me</h2>
 {% for x in assignments %}{% set r = x.r %}{% set a = x.a %}
 <div class="card lsw-card" id="a-{{ r.key }}">
   <div class="sw-head"><strong>{{ r.title }}</strong>
     {% if a.provisional %}<span class="badge badge-purple">Proposed by management</span>{% else %}<span class="badge badge-blue">Official</span>{% endif %}
-    <span class="badge badge-gray">{{ 'You do it' if x.role == 'owner' else 'You are the backup for ' ~ a.person.display_name }}</span></div>
-  <div class="form-hint">{{ frequencies[r.frequency] }} · due {{ a.due_time }} Central on workdays{% if x.role == 'owner' and a.backup %} · backup {{ a.backup.display_name }}{% endif %} · if it can't be done, tell {{ a.escalate_to.display_name if a.escalate_to else 'an administrator' }}</div>
+    <span class="badge badge-gray">{{ 'You do it' if x.role == 'owner' else 'The questions assigned to you' if x.role == 'part' else 'You are the backup for ' ~ a.person.display_name }}</span></div>
+  <div class="form-hint">{{ frequencies[r.frequency] }} · due {{ a.due_time }} Central on operating days{% if x.role == 'owner' and a.backup %} · backup {{ a.backup.display_name }}{% endif %} · if it can't be done, tell {{ a.escalate_to.display_name if a.escalate_to else 'an administrator' }}</div>
   <p class="form-hint"><strong>Done when:</strong> {{ r.completion }}</p>
-  {% if a.provisional %}<p class="form-hint">This is a proposal, not yet your official assignment. Say whether it looks right, or what concerns you: management sees your answer.</p>{% endif %}
+  {% if a.provisional %}<p class="form-hint">This is a proposal, not yet your official assignment. Say whether it looks right, or what concerns you: management sees your answer. Agreeing does not make it official.</p>{% elif not x.response or x.response.response != 'accepted' %}<p class="form-hint">This is official. Until you accept it, it shows as "not yet accepted" and you are never counted overdue on it; the business exception is still shown.</p>{% endif %}
   {% if x.response %}<p class="form-hint">Your answer: <strong>{{ ('Agreed' if a.provisional else 'Accepted') if x.response.response == 'accepted' else 'Concerns raised' }}</strong> on {{ x.response.created_at.strftime('%b %-d') }}{% if x.response.proposal_pk %} · <a href="/my-responsibilities/s/{{ x.response.proposal_pk }}">see the suggestion</a>{% endif %}</p>{% endif %}
   {% if not x.response or x.response.response != 'accepted' %}
   <form method="post" action="/my-responsibilities/respond/{{ r.key }}" style="display:inline"><input type="hidden" name="response" value="accepted"><button class="btn btn-primary btn-sm" type="submit">{{ 'Looks right' if a.provisional else 'I accept this assignment' }}</button></form>{% endif %}

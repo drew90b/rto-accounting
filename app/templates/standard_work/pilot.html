@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Standard work pilot{% endblock %}
+{% block content %}
+<div class="shop-page lsw-page wd-page">
+<div class="page-header"><div><h1 class="page-title">Standard work pilot</h1>
+  <div class="form-hint">Two weeks to evaluate and improve the operating system. It does not score anyone.</div></div></div>
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+{% if pv %}<div class="alert lsw-proposed"><strong>{{ pv.p.first_day.strftime('%a %b %-d') }} to {{ pv.p.last_day.strftime('%a %b %-d') }}</strong> · {% if pv.status == 'running' %}operating day {{ pv.day_no }} of {{ pv.days }}{% elif pv.status == 'upcoming' %}starts in {{ (pv.p.first_day - today).days }} day(s){% else %}finished{% endif %}<br>{{ pv.p.purpose }}</div>
+{% if rv %}<section class="card" id="pilot-review"><h2 class="card-title">What the pilot shows about the system{% if pv.status != 'upcoming' %} so far{% endif %}</h2>
+<div class="pilot-strip">{% for k, n in rv.pilot_counts.items() %}<span class="badge pilot-{{ k }}">{{ {'unassigned': 'Unassigned', 'proposed': 'Proposed', 'accepted': 'Accepted', 'blocked': 'Blocked', 'overdue': 'Overdue', 'verified': 'Completed and verified'}[k] }}: {{ n }}</span>{% endfor %}<span class="badge pilot-exception">Business exceptions: {{ rv.exceptions }}</span></div>
+<table class="wd-table"><tbody>
+<tr><th>Suggestions made in the window</th><td>{{ rv.suggestions }} ({{ rv.decided }} decided; {{ rv.decisions }} decisions in all; {{ rv.late_now }} late now)</td></tr>
+<tr><th>Assignments accepted / concerns raised</th><td>{{ rv.accepted }} / {{ rv.concerns }}</td></tr>
+<tr><th>Procedures improved</th><td>{{ rv.procedure_revisions }} new version(s)</td></tr>
+<tr><th>Unplanned work</th><td>{{ rv.unplanned_h }} h ({{ rv.recurring_unplanned }} entries said it keeps happening){% for c, h in rv.unplanned_by_cat %}<br><span class="form-hint">{{ c }}: {{ h }} h</span>{% endfor %}</td></tr>
+<tr><th>Help Build Your Workday</th><td>{{ rv.onboarding.complete }} of {{ rv.onboarding.people }} people answered everything, {{ rv.onboarding.sent }} sent · {{ rv.onboarding.missing }} missing responsibilities · {{ rv.onboarding.unknown }} unknown to management · {{ rv.onboarding.eliminate }} to eliminate · {{ rv.onboarding.automate }} to automate · <a href="/standard-work/workday-review">review</a></td></tr>
+</tbody></table></section>{% endif %}{% endif %}
+<form method="post" action="/standard-work/pilot" class="card shop-form" id="pilot-form">
+  <h2 class="card-title">{{ 'Move the pilot' if pv else 'Set the pilot' }}</h2>
+  <div class="form-group"><label for="pf-first">First day</label><input id="pf-first" type="date" name="first_day" required value="{{ pv.p.first_day.isoformat() if pv else '' }}"></div>
+  <div class="form-group"><label for="pf-weeks">Weeks</label><input id="pf-weeks" type="number" name="weeks" min="1" max="8" value="2"></div>
+  <div class="form-group"><label for="pf-purpose">Purpose (people see it on My Day)</label><textarea id="pf-purpose" name="purpose" maxlength="2000">{{ pv.p.purpose if pv else purpose }}</textarea></div>
+  <button class="btn btn-primary" type="submit">Save</button>
+</form>
+{% if history|length > 1 %}<p class="form-hint">Earlier windows: {% for h in history[1:] %}{{ h.first_day.strftime('%b %-d') }}–{{ h.last_day.strftime('%b %-d') }}{% if h.cancelled_at %} (replaced){% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+</div>
+{% endblock %}

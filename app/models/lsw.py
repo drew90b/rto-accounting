@@ -117,3 +117,82 @@ class LswAbsence(Base):
 
     user = relationship("User", foreign_keys=[user_id])
     recorded_by = relationship("User", foreign_keys=[recorded_by_user_id])
+
+
+# --- LSW-3 (D-APP-63): Help Build Your Workday, operating days and schedules, the pilot, reviewed imports -----------------
+
+class LswWorkdayItem(Base):
+    """One thing a person told us about their workday, in answer to one onboarding question. Removing it stamps
+    removed_at (the row stays). sent_at/proposal_pk record when it went to management inside their proposed standard work."""
+    __tablename__ = "lsw_workday_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    question = Column(String(24), nullable=False)
+    text = Column(String(300), nullable=False)
+    minutes = Column(Integer, nullable=True)                 # roughly how long each time
+    disposition = Column(String(12), nullable=True)          # keep | eliminate | automate | unsure
+    mgmt_knows = Column(Boolean, nullable=True)              # False: management may not know this work is done
+    other_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)   # who they wait on, or remind
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    removed_at = Column(DateTime, nullable=True)
+    sent_at = Column(DateTime, nullable=True)
+    proposal_pk = Column(Integer, ForeignKey("lsw_proposals.id"), nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+    other = relationship("User", foreign_keys=[other_user_id])
+
+
+class LswWorkdayMark(Base):
+    """A question answered with "nothing for this one", or the onboarding put off for later ("later")."""
+    __tablename__ = "lsw_workday_marks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    question = Column(String(24), nullable=False)
+    mark = Column(String(12), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class LswSchedule(Base):
+    """Operating days. user_id NULL: the business's operating days; otherwise one person's working days. Insert-only:
+    the newest row for the business (or a person) is in force. weekdays holds digits, Monday = 0 ("012345" = Mon-Sat)."""
+    __tablename__ = "lsw_schedules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    weekdays = Column(String(7), nullable=True)               # NULL on a person: back to the business's days
+    note = Column(String(300), nullable=False, default="")
+    set_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    user = relationship("User", foreign_keys=[user_id])
+    set_by = relationship("User", foreign_keys=[set_by_user_id])
+
+
+class LswPilot(Base):
+    """A standard work pilot window (D-APP-63: two weeks). The newest one not cancelled is in force."""
+    __tablename__ = "lsw_pilots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    first_day = Column(Date, nullable=False)
+    last_day = Column(Date, nullable=False)
+    purpose = Column(Text, nullable=False)
+    set_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    cancelled_at = Column(DateTime, nullable=True)
+
+    set_by = relationship("User", foreign_keys=[set_by_user_id])
+
+
+class LswImport(Base):
+    """A reviewed import of preview records into this database (app/scripts/lsw_import.py). One row per source file:
+    the same file is never imported twice."""
+    __tablename__ = "lsw_imports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    source_sha256 = Column(String(64), unique=True, nullable=False)
+    source_label = Column(String(200), nullable=False)
+    counts = Column(Text, nullable=False)                     # JSON: what was imported
+    approved_by = Column(String(100), nullable=False)          # the person who reviewed the dry run and approved it
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

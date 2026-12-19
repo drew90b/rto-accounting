@@ -4,23 +4,25 @@
 <div class="shop-page">
 <div class="page-header"><div><h1 class="page-title">Standard work board</h1>
   <div class="form-hint">{{ n.strftime('%A %-d %B, %-I:%M %p') }} Central · every responsibility checked against the records, exceptions first. Nobody is scored.</div></div></div>
+{% if b.pilot %}<div class="alert lsw-proposed" id="board-pilot"><strong>Standard work pilot{% if b.pilot.status == 'running' %}, operating day {{ b.pilot.day_no }} of {{ b.pilot.days }}{% elif b.pilot.status == 'upcoming' %} starts {{ b.pilot.p.first_day.strftime('%a %b %-d') }}{% else %} finished {{ b.pilot.p.last_day.strftime('%b %-d') }}{% endif %}</strong> ({{ b.pilot.p.first_day.strftime('%b %-d') }} to {{ b.pilot.p.last_day.strftime('%b %-d') }}). {{ b.pilot.p.purpose }} <a href="/standard-work/pilot">Pilot review</a></div>{% endif %}
 <div class="stat-tiles" id="board-tiles">
-  <div class="stat-tile {{ 'is-loss' if b.overdue else '' }}"><div class="stat-tile-label">Overdue</div><div class="stat-tile-value">{{ b.overdue }}</div><div class="stat-tile-note">responsibilities</div></div>
-  <div class="stat-tile {{ 'is-loss' if b.blocked else '' }}"><div class="stat-tile-label">Blocked</div><div class="stat-tile-value">{{ b.blocked }}</div><div class="stat-tile-note">with a blocker</div></div>
-  <div class="stat-tile"><div class="stat-tile-label">Not assigned</div><div class="stat-tile-value">{{ b.unassigned }}</div><div class="stat-tile-note">no owner</div></div>
-  <div class="stat-tile is-total"><div class="stat-tile-label">Open items</div><div class="stat-tile-value">{{ b.open_items }}</div><div class="stat-tile-note">across all</div></div>
+  <div class="stat-tile {{ 'is-loss' if b.exceptions else '' }}"><div class="stat-tile-label">Business exceptions</div><div class="stat-tile-value">{{ b.exceptions }}</div><div class="stat-tile-note">late, whoever owns them</div></div>
   <div class="stat-tile {{ 'is-loss' if b.inbox.late else '' }}"><div class="stat-tile-label">Suggestions waiting</div><div class="stat-tile-value">{{ b.inbox.waiting }}</div><div class="stat-tile-note">{{ b.inbox.late }} late · <a href="/standard-work/feedback/">answer</a></div></div>
+  <div class="stat-tile is-total"><div class="stat-tile-label">Open items</div><div class="stat-tile-value">{{ b.open_items }}</div><div class="stat-tile-note">across all</div></div>
   <div class="stat-tile"><div class="stat-tile-label">Unplanned, 7 days</div><div class="stat-tile-value">{{ (b.unplanned.minutes / 60)|round(1) }} h</div><div class="stat-tile-note">{{ b.unplanned.entries }} entries</div></div>
 </div>
+<div class="pilot-strip" id="board-pilot-states" aria-label="Pilot states">{% for k, label in b.pilot_labels.items() %}<span class="badge pilot-{{ k }}">{{ label }}: {{ b.pilot_counts[k] }}</span>{% endfor %}</div>
+<p class="form-hint">Overdue counts only work the person has officially accepted. Operating days: {{ b.operating }} (<a href="/standard-work/schedule">change</a>) · <a href="/standard-work/workday-review">Workday review</a></p>
 {% if b.proposed %}<div class="alert lsw-proposed" id="board-proposed"><strong>{{ b.proposed }} assignment{{ 's' if b.proposed != 1 }} shown here {{ 'are' if b.proposed != 1 else 'is' }} PROPOSED</strong> (Drew's provisional matrix, D-APP-61), for management evaluation only. They are not official until an administrator confirms them and the person accepts.</div>{% endif %}
-{% if not b.workday %}<p class="form-hint">Today is not a workday: nothing becomes overdue by the clock.</p>{% endif %}
+{% if not b.workday %}<p class="form-hint">Today is not an operating day: nothing becomes overdue by the clock.</p>{% endif %}
 {% if b.away_today %}<p class="form-hint" id="board-away">Away today: {% for x in b.away_today %}{{ x.user.display_name }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 <div style="display:grid;gap:8px;max-width:760px;">
 {% for x in b.rows %}{% set ev = x.ev %}
 <div class="card sw-card sw-{{ ev.state }} board-row" id="board-{{ x.r.key }}{% if x.r.per_owner %}-{{ x.who.id if x.who else 'unowned' }}{% endif %}">
   <div class="sw-head"><strong>{{ x.r.title }}</strong>
-    <span class="badge sw-badge-{{ ev.state }}">{{ b.states[ev.state] }}</span>
-    {% if not x.a and not x.r.per_owner %}<span class="badge sw-badge-not_assigned">Not assigned</span>{% endif %}
+    <span class="badge pilot-{{ x.pilot }}">{{ b.pilot_labels[x.pilot] }}</span>
+    {% if x.exception and x.pilot != 'overdue' %}<span class="badge pilot-exception">Business exception</span>{% endif %}
+    {% if ev.state in ('off_day', 'no_access') %}<span class="badge sw-badge-{{ ev.state }}">{{ b.states[ev.state] }}</span>{% endif %}
     {% if x.a and x.a.provisional %}<span class="badge badge-purple">Proposed assignment</span>{% endif %}</div>
   <div class="form-hint">{% if x.r.per_owner %}{% if x.who %}Owner: {{ x.who.display_name }}{% else %}No owner: an administrator assigns them on Monthly Review{% endif %}{% if x.a %} · accountable {{ x.a.person.display_name }}{% endif %}{% elif x.a %}Does it: {{ x.a.person.display_name }}{% if x.a.backup %} · backup {{ x.a.backup.display_name }}{% endif %}{% if x.a.escalate_to %} · tell {{ x.a.escalate_to.display_name }}{% endif %}{% else %}Nobody owns this: shown as it stands today{% endif %}
     {% if ev.due_at %} · due {{ ev.due_at.strftime('%a %-I:%M %p') }}{% endif %}{% if ev.items %} · {{ ev.done_count }} of {{ ev.items|length }} done{% endif %}</div>

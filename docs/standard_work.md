@@ -145,3 +145,60 @@ development line.
   Frazer exports, purchase review, Monthly Review questions and answering suggestions need only production's modules.
 - **Calendar:** the release uses production's built-in business calendar (weekends and holidays). The saved-calendar
   dependency (`_CAL`) is a development-line feature.
+
+## 14. LSW-3: Help Build Your Workday, the pilot, operating days, reviewed import (D-APP-63, 2026-12-18)
+
+**Help Build Your Workday** (`/my-responsibilities/workday/`, `app/services/workday_service.py`). Everyone answers it,
+Drew and Steve included.
+- Ten questions, one per page, built for a phone: every morning; throughout the day; before leaving; weekly; monthly;
+  unexpected work; what they wait on; what they remind others about; what management could do; what could be eliminated
+  or automated.
+- An answer is a list of short items, spoken (the keyboard's microphone) or typed. Chips replace typing for roughly how
+  long, whether the work is needed / could be eliminated / could be automated (asked before anything is standardized),
+  whether management knows they do it, and who they wait on or remind. "Nothing for this one" is an answer.
+- Saved item by item: stop and return on any device. The first visit to My Responsibilities opens the start page;
+  "Not now" is respected, and a card keeps it one tap away. New Purchase stays one tap away throughout.
+- **Send to management** creates one suggestion of kind `workday` (generated proposed standard work: the items by
+  question, times, eliminate/automate flags, work management may not know about, planned minutes per working day). A
+  later send adds a revision to the same suggestion, so history is kept and the normal 2-workday clock applies. It never
+  creates or changes an assignment.
+
+**Consolidated review** (`/standard-work/workday-review`, administrators). Built from everyone's current items:
+- who has answered and sent, and the planned and unplanned time each described;
+- missing responsibilities (recurring work no responsibility covers) and work management may not know about;
+- duplicates (the same work described by two or more people; word overlap, to be checked);
+- unclear ownership (unassigned, only proposed, official but not accepted, no backup, duplicates, a wait with no person);
+- workload (planned minutes per day: daily, weekly / 5, monthly / 21; flagged above 1.5 × median or 8 hours);
+- dependencies between people (who waits on or reminds whom; the most-waited-on person may be a constraint);
+- elimination and automation opportunities;
+- management-created delays (waits on administrators, late answers to suggestions, waiting requests for support).
+It assigns nothing and scores nobody.
+
+**Pilot states** (every responsibility, for the person evaluated): Unassigned · Proposed · Accepted · Blocked · Overdue ·
+Completed and verified.
+- Overdue, Blocked, Accepted and Completed and verified need an **official** assignment the person has **accepted**.
+  Agreeing with a proposal is not acceptance. For per-owner work (Monthly Review questions), each owner accepts their part.
+- Until then the work is Proposed (or Unassigned), shown on My Day under "Not yet accepted" with "past due for the
+  business" where it applies, and never counted as overdue.
+- **Business exceptions** (a late item, whoever owns it) are shown on the board whatever the state.
+- Completed and verified means every item is closed by its record (the evidence rules), never a tick.
+
+**The pilot** (`/standard-work/pilot`): an administrator sets a two-week window (one to eight weeks; one at a time, earlier
+windows kept). The board and My Day show it with its purpose: to evaluate and improve the operating system, not to score
+anyone. The pilot review counts, within the window, suggestions and decisions, late answers, accepted assignments and
+concerns, procedure revisions, unplanned work by kind, and the onboarding findings.
+
+**Operating days** (`/standard-work/schedule`): the business's operating days (default Monday to Friday; Saturday or any day
+can be added) and, optionally, a person's own working days. Holidays come from the business calendar. On a day the business
+is open but the person is not scheduled, the backup covers (as for a day away). The suggestion clock counts operating days.
+The accounting close calendar (Monthly Review workday numbers) is separate and unchanged.
+
+**Reviewed import from the preview** (`app/scripts/lsw_import.py`, `app/services/lsw_transfer_service.py`):
+`plan` reads the preview's store file and this database and reports exactly what would be written (nothing is written);
+`apply` needs the file's SHA-256 from the reviewed plan and the approver's name, writes in one transaction, and records the
+import (`lsw_imports`) so a file is never imported twice. Only LSW records; authors and timestamps kept; people matched by
+username, and the import refuses if anyone is missing (accounts are never created); proposed assignments only on request
+and they stay proposed; official assignments never created; used suggestion numbers renumbered and listed.
+
+**Migration `lsw02`** (from `lswm1`): `lsw_workday_items`, `lsw_workday_marks`, `lsw_schedules`, `lsw_pilots`,
+`lsw_imports`. Downgrade refuses while any holds rows.

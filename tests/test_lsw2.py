@@ -43,6 +43,7 @@ def stamp(db, p, when):
 # --- suggestions ----------------------------------------------------------------------------------------------------------
 
 def test_an_employee_suggests_sees_only_their_own_and_every_answer(admin_client, employee_client, db):
+    employee_client.post("/my-responsibilities/workday/later")   # LSW-3: past the first-visit start page
     r = suggest(employee_client, kind="new_responsibility", title="Walk the lot at opening", frequency="daily",
                 timing="before 9 AM", est_minutes="15", dependencies="keys from the office", resources="a clipboard")
     assert r.status_code == 303 and "/my-responsibilities/s/" in r.headers["location"]
@@ -154,8 +155,8 @@ def test_management_work_appears_on_an_administrators_my_day_until_assigned(admi
     p = db.query(ls.LswProposal).one()
     stamp(db, p, datetime(2026, 11, 4, 16, 0))
     admin = user(db, "testadmin")
-    d = svc.day(db, admin, NOW)
-    assert any("SG-0001" in e.label for e in d["overdue"])
+    d = svc.day(db, admin, NOW)                              # not assigned yet: shown, flagged late, never "overdue"
+    assert not d["overdue"] and any("SG-0001" in e.label and "past due" in e.detail for e in d["proposed"])
     ev = svc.evaluate(db, "feedback_response", admin, NOW)
     assert any("support from management" in t for t, _ in ev.blockers)
     # the employee sees what management owes them
@@ -209,6 +210,7 @@ def test_a_proposed_assignment_may_name_someone_without_access_and_is_labelled_w
 
 
 def test_the_person_agrees_or_raises_concerns_and_concerns_reach_management(admin_client, employee_client, db):
+    employee_client.post("/my-responsibilities/workday/later")   # LSW-3: past the first-visit start page
     admin, emp = user(db, "testadmin"), user(db, "testemployee")
     assert "names you" in loc(employee_client.post("/my-responsibilities/respond/frazer_exports", data={"response": "accepted"},
                                                    follow_redirects=False))
@@ -238,6 +240,7 @@ def test_while_someone_is_away_the_backup_covers_and_the_board_says_so(admin_cli
     assert "a week ago" in loc(employee_client.post("/my-responsibilities/absence", data={"first_day": "2026-11-09"},
                                                     follow_redirects=False))      # the real today is weeks later
     a = ls.record_absence(db, emp, emp, "2026-11-09", "2026-11-10", "Dentist", MON)
+    ls.respond(db, admin, "frazer_exports", "accepted")          # the backup accepted the official assignment
     db.commit()
     mine = svc.home(db, admin, NOW)["mine"]
     assert [c.role for c in mine if c.r.key == "frazer_exports"] == ["covering"]
@@ -255,15 +258,17 @@ def test_while_someone_is_away_the_backup_covers_and_the_board_says_so(admin_cli
 def test_nothing_becomes_overdue_by_the_clock_on_a_day_that_is_not_a_workday(admin_client, db):
     admin = user(db, "testadmin")
     svc.assign(db, admin, "frazer_exports", admin.id, "", "", "09:00")
+    ls.respond(db, admin, "frazer_exports", "accepted")
     db.commit()
     ev = svc.evaluate(db, "frazer_exports", admin, SAT.replace(hour=12))
-    assert ev.state == "off_day" and ev.due_at is None and "not a workday" in ev.note
+    assert ev.state == "off_day" and ev.due_at is None and "not an operating day" in ev.note
     d = svc.day(db, admin, SAT.replace(hour=12))
     assert not d["overdue"] and not d["workday"]
-    assert any("next workday" in e.detail for e in d["later"])
+    assert any("next operating day" in e.detail for e in d["later"])
 
 
 def test_my_responsibilities_and_my_day_keep_new_purchase_one_tap_away(employee_client):
+    employee_client.post("/my-responsibilities/workday/later")   # LSW-3: past the first-visit start page
     for url in ("/my-day/", "/my-responsibilities/"):
         page = employee_client.get(url).text
         assert 'href="/purchases/new"' in page.split('class="mr-page', 1)[1], url

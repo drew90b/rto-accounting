@@ -657,3 +657,36 @@ table a:hover { text-decoration: underline; }
 .day-list li.day-overdue { border-left-color: #dc2626; }
 .sw-card.sw-off_day { border-left-color: #9ca3af; }
 .sw-badge-off_day { background: #e5e7eb; color: #374151; }
+
+/* LSW-3 (D-APP-63): pilot states, Help Build Your Workday */
+.pilot-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.badge.pilot-unassigned { background: #e5e7eb; color: #374151; }
+.badge.pilot-proposed { background: #ede9fe; color: #4c1d95; }
+.badge.pilot-accepted { background: #dbeafe; color: #1e3a8a; }
+.badge.pilot-blocked { background: #fef3c7; color: #92400e; }
+.badge.pilot-overdue { background: #fee2e2; color: #991b1b; }
+.badge.pilot-verified { background: #dcfce7; color: #166534; }
+.badge.pilot-exception { background: #fff; color: #b91c1c; border: 1px solid #fca5a5; }
+.day-list.day-proposed li { border-left-color: #8b5cf6; }
+.wd-page { max-width: 560px; }
+.wd-progress { height: 6px; background: #e5e7eb; border-radius: 3px; overflow: hidden; margin: 6px 0 14px; }
+.wd-progress > span { display: block; height: 100%; background: #3b6ea5; }
+.wd-question { font-size: 22px; line-height: 1.25; font-weight: 700; margin: 4px 0 6px; color: #1a2332; }
+.wd-form textarea { font-size: 18px; padding: 12px; width: 100%; box-sizing: border-box; min-height: 96px; border-radius: 8px; border: 1px solid #cbd5e1; }
+.wd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; border: 0; padding: 0; }
+.wd-chips legend { font-size: 13px; font-weight: 600; color: #374151; margin-bottom: 4px; padding: 0; }
+.wd-chips label { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 20px; background: #fff; font-size: 15px; cursor: pointer; }
+.wd-chips input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.wd-chips input:checked + span { font-weight: 700; }
+.wd-chips label:has(input:checked) { background: #1a2332; color: #fff; border-color: #1a2332; }
+.wd-chips input:focus-visible + span { outline: 2px solid #3b6ea5; outline-offset: 2px; }
+.wd-items { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.wd-items li { display: flex; gap: 8px; align-items: flex-start; background: #fff; border: 1px solid #e5e7eb; border-left: 4px solid #3b6ea5; border-radius: 6px; padding: 8px 10px; }
+.wd-items li span { flex: 1; overflow-wrap: anywhere; }
+.wd-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.wd-nav .btn { min-height: 44px; display: inline-flex; align-items: center; }
+.wd-big { width: 100%; justify-content: center; min-height: 48px; font-size: 17px; }
+.wd-review h3 { margin: 14px 0 4px; font-size: 15px; }
+.wd-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.wd-table th, .wd-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
+@media (max-width: 700px) { .wd-table { font-size: 13px; } }

@@ -31,6 +31,13 @@ EMPLOYEE_ALLOWED = {
     ("POST", "/my-responsibilities/unplanned"),
     ("POST", "/my-responsibilities/absence"),
     ("POST", "/my-responsibilities/absence/{aid}/cancel"),
+    ("GET", "/my-responsibilities/workday/"),                  # LSW-3 (D-APP-63): Help Build Your Workday, own answers only
+    ("GET", "/my-responsibilities/workday/q/{key}"),
+    ("POST", "/my-responsibilities/workday/q/{key}/add"),
+    ("POST", "/my-responsibilities/workday/q/{key}/nothing"),
+    ("POST", "/my-responsibilities/workday/item/{item_id}/remove"),
+    ("POST", "/my-responsibilities/workday/later"),
+    ("POST", "/my-responsibilities/workday/send"),
     ("GET", "/"),                                    # redirects to /purchases/new
     ("GET", "/purchases/"),
     ("GET", "/purchases/new"),

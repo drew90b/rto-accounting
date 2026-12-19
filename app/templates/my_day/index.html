@@ -6,9 +6,10 @@
 {% block content %}{% set n = d.now %}
 <div class="mr-page day-page">
 <div class="page-header"><div><h1 class="page-title">My Day</h1>
-  <div class="form-hint">{{ n.strftime('%A %-d %B') }} · {{ n.strftime('%-I:%M %p') }} Central{% if not d.workday %} · not a workday{% endif %} · done items show the record that closed them</div></div></div>
+  <div class="form-hint">{{ n.strftime('%A %-d %B') }} · {{ n.strftime('%-I:%M %p') }} Central{% if not d.workday %} · not an operating day{% endif %} · done items show the record that closed them</div></div></div>
 <p class="lsw-jump"><a href="/purchases/new" class="btn btn-primary btn-sm" id="day-new-purchase">New purchase</a> <a href="/my-responsibilities/#suggest" class="btn btn-secondary btn-sm">Suggest</a> <a href="#unplanned" class="btn btn-secondary btn-sm">Log unplanned work</a> <a href="/my-responsibilities/" class="btn btn-secondary btn-sm">My Responsibilities</a></p>
-{% if d.sw.away %}<div class="alert alert-success">You are recorded as away today{% if d.sw.away.note %} ({{ d.sw.away.note }}){% endif %}: your backup covers your standard work.</div>{% endif %}
+{% if d.sw.away %}<div class="alert alert-success">Today you are {{ d.sw.away }}: your backup covers your standard work.</div>{% endif %}
+{% if d.pilot and d.pilot.status == 'running' %}<div class="alert lsw-proposed" id="day-pilot">Standard work pilot, day {{ d.pilot.day_no }} of {{ d.pilot.days }}: we are testing the system, not you. If something on this page is wrong, unclear or a waste of time, <a href="/my-responsibilities/#suggest">tell us</a>.</div>{% endif %}
 <div class="stat-tiles" id="day-tiles">
   <div class="stat-tile {{ 'is-loss' if d.overdue else '' }}"><div class="stat-tile-label">Overdue</div><div class="stat-tile-value">{{ d.overdue|length }}</div></div>
   <div class="stat-tile is-total"><div class="stat-tile-label">Due today</div><div class="stat-tile-value">{{ d.due|length }}</div></div>
@@ -17,10 +18,11 @@
 </div>
 {% if d.overdue %}<section id="day-overdue"><h2 class="card-title">Overdue</h2>{{ entries(d.overdue, 'day-overdue') }}</section>{% endif %}
 {% if d.due %}<section id="day-due"><h2 class="card-title">Due today</h2>{{ entries(d.due, 'day-due') }}</section>{% endif %}
+{% if d.proposed %}<section id="day-proposed"><h2 class="card-title">Not yet accepted</h2><p class="form-hint">Work proposed to you (or not assigned yet). It is shown so nothing is missed; you are not overdue on anything you have not accepted. <a href="/my-responsibilities/">Accept it or raise concerns</a>.</p>{{ entries(d.proposed, 'day-proposed') }}</section>{% endif %}
 {% if d.blocked %}<section id="day-blocked"><h2 class="card-title">Blocking your work</h2><p class="form-hint">Outside your control: tell the person named on the card if it stops you.</p>{{ entries(d.blocked, 'day-blocked') }}</section>{% endif %}
 {% if d.waiting %}<section id="day-waiting"><h2 class="card-title">Waiting on management</h2><p class="form-hint">Your suggestions and requests, and how long management has had them.</p>{{ entries(d.waiting, 'day-blocked') }}</section>{% endif %}
 {% if d.questions %}<section id="day-questions"><h2 class="card-title">Vehicle questions</h2>{{ entries(d.questions, '') }}</section>{% endif %}
-{% if not d.overdue and not d.due and not d.blocked and not d.questions %}<div class="card" style="max-width:720px;"><p>Nothing is due for you today{% if d.done %}, and {{ d.done|length }} item{{ 's' if d.done|length != 1 }} {{ 'are' if d.done|length != 1 else 'is' }} done{% endif %}.</p></div>{% endif %}
+{% if not d.overdue and not d.due and not d.blocked and not d.questions and not d.proposed %}<div class="card" style="max-width:720px;"><p>Nothing is due for you today{% if d.done %}, and {{ d.done|length }} item{{ 's' if d.done|length != 1 }} {{ 'are' if d.done|length != 1 else 'is' }} done{% endif %}.</p></div>{% endif %}
 {% if d.later %}<section id="day-later"><h2 class="card-title">Coming up</h2>{{ entries(d.later, 'day-later') }}</section>{% endif %}
 {% if d.done %}<details id="day-done" class="card" style="max-width:720px;"><summary><strong>Done today ({{ d.done|length }})</strong> · the record that shows each</summary>{{ entries(d.done, 'day-done') }}</details>{% endif %}
 {% if d.sw.mine or d.sw.backing %}<section id="day-standard-work" style="margin-top:16px;"><h2 class="card-title">My standard work</h2>

@@ -4,6 +4,9 @@ Standard work (D-APP-51; docs/standard_work.md).
   /standard-work/                 administrators: every responsibility, its assignment, today's state, assign
   /standard-work/board            administrators: the management exception board (D-APP-61), read-only
   /standard-work/feedback/        administrators: employees' suggestions, unplanned work and absences (LSW-2); answer them
+  /standard-work/workday-review   administrators: consolidated review of everyone's Help Build Your Workday (LSW-3)
+  /standard-work/schedule         administrators: operating days (Saturdays...) and personal working days (LSW-3)
+  /standard-work/pilot            administrators: the two-week standard work pilot window and its review (LSW-3)
   /standard-work/{key}            anyone signed in: the procedure (current version), how completion is known, who does it
   /standard-work/{key}/print      the same, printable
   POST .../assign, .../procedure  administrators only
@@ -91,6 +94,69 @@ def feedback_act(pk: int, db: Session = Depends(get_db), user: User = Depends(re
     db.commit()
     return RedirectResponse(f"{HOME}feedback/{pk}?msg={quote('Answer recorded. The person sees it on My Day and My Responsibilities.')}",
                             status_code=303)
+
+
+# --- LSW-3 (D-APP-63): consolidated workday review, operating days, pilot. Defined before /{key}. ----------------------------
+
+@router.get("/workday-review", response_class=HTMLResponse)
+def workday_review(request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    from app.services import workday_service as wd
+    today = svc.local_now().date()
+    return templates.TemplateResponse("standard_work/workday_review.html", {
+        "request": request, "rv": wd.review(db, today), "Q": wd.Q, "D": wd.DISPOSITIONS, "total": len(wd.QUESTIONS)})
+
+
+@router.get("/schedule", response_class=HTMLResponse)
+def schedule(request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin), msg: str = "", error: str = ""):
+    from app.services import lsw_service as ls
+    ls.sync_schedules(db)
+    people = [u for u in user_service.people(db).all() if user_service.can_sign_in(u)]
+    return templates.TemplateResponse("standard_work/schedule.html", {
+        "request": request, "business": ls.days_for(), "people": people, "personal": ls._SCHED["people"],
+        "names": ls.DAY_NAMES, "label": ls.days_label, "history": ls.schedule_history(db), "msg": msg, "error": error})
+
+
+@router.post("/schedule")
+async def schedule_set(request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+    from app.services import lsw_service as ls
+    f = await request.form()
+    try:
+        uid = str(f.get("user_id") or "")
+        who = db.get(User, int(uid)) if uid.isdigit() else None
+        if uid and who is None:
+            raise ls.LswError("Choose a person.")
+        ls.set_schedule(db, user, who, f.getlist("days"), str(f.get("note") or ""))
+    except ls.LswError as e:
+        db.rollback()
+        return RedirectResponse(f"{HOME}schedule?error={quote(str(e))}", status_code=303)
+    db.commit()
+    return RedirectResponse(f"{HOME}schedule?msg={quote('Saved. Due times, overdue and backup cover follow it from now on.')}",
+                            status_code=303)
+
+
+@router.get("/pilot", response_class=HTMLResponse)
+def pilot(request: Request, db: Session = Depends(get_db), user: User = Depends(require_admin), msg: str = "", error: str = ""):
+    from app.models.lsw import LswPilot
+    today = svc.local_now().date()
+    pv = svc.current_pilot(db, today)
+    return templates.TemplateResponse("standard_work/pilot.html", {
+        "request": request, "pv": pv, "rv": svc.pilot_review(db, pv, today, user) if pv else None, "today": today,
+        "history": db.query(LswPilot).order_by(LswPilot.id.desc()).all(), "purpose": svc.PILOT_PURPOSE, "msg": msg, "error": error})
+
+
+@router.post("/pilot")
+def pilot_set(db: Session = Depends(get_db), user: User = Depends(require_admin), first_day: str = Form(""), weeks: str = Form("2"),
+              purpose: str = Form("")):
+    from datetime import date
+    try:
+        first = date.fromisoformat(first_day)
+        svc.set_pilot(db, user, first, purpose, int(weeks) if weeks.isdigit() else 2)
+    except (ValueError, svc.StandardWorkError) as e:
+        db.rollback()
+        msg = str(e) if isinstance(e, svc.StandardWorkError) else "Give the first day as a date."
+        return RedirectResponse(f"{HOME}pilot?error={quote(msg)}", status_code=303)
+    db.commit()
+    return RedirectResponse(f"{HOME}pilot?msg={quote('Pilot window saved. The board and My Day show it.')}", status_code=303)
 
 
 @router.post("/feedback/absence")

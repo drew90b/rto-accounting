@@ -127,9 +127,10 @@ def _can_collect(u: Optional[User]) -> bool:
     return cs.can_collect(u)
 
 
-def _workday(d: date) -> bool:
-    from app.services import business_calendar as bc
-    return bc.is_workday(d)
+def _workday(d: date, user_id: Optional[int] = None) -> bool:
+    """An operating day (LSW-3: configurable, holidays excluded); given a person, one they are scheduled to work."""
+    from app.services import lsw_service as ls
+    return ls.operating_day(d, user_id)
 
 
 def _workdays_since(start: date, end: date) -> int:
@@ -624,8 +625,10 @@ def revise(db: Session, admin: User, key: str, body: str, video_url: str, reason
 # --- evaluation and the home screen -------------------------------------------------------------------------------------
 
 def evaluate(db: Session, key: str, person: Optional[User], now: Optional[datetime] = None, lead: bool = True) -> Evaluation:
+    from app.services import lsw_service as ls
     r = get(key)
     now = now or local_now()
+    ls.sync_schedules(db)
     a = assignment(db, key)
     ev = r.evaluate(db, person, now, lead)
     ev.due_at = _due(r, now, a.due_time if a else r.due_time)
@@ -633,8 +636,135 @@ def evaluate(db: Session, key: str, person: Optional[User], now: Optional[dateti
         ev.state = _state(ev, now)
         if not _workday(now.date()) and r.frequency in ("daily", "weekly") and ev.state in ("overdue", "in_progress"):
             ev.state, ev.due_at = "off_day", None
-            ev.note = f"{now:%A} is not a workday: nothing is due today. Open items wait for the next workday."
+            ev.note = f"{now:%A} is not an operating day: nothing is due today. Open items wait for the next operating day."
     return ev
+
+
+# --- pilot states (LSW-3, D-APP-63) -------------------------------------------------------------------------------------
+# During the two-week pilot (and after), every responsibility is in exactly one of these states for the person evaluated.
+# A person is never Overdue on a responsibility they have not officially accepted: until then it is Proposed, while the
+# business exception itself (a late item) stays visible on the board and on their My Day. Completed and verified means
+# every item is closed by a record (the evidence rules), never by a tick. The pilot evaluates the operating system.
+
+PILOT = {"unassigned": "Unassigned", "proposed": "Proposed", "accepted": "Accepted", "blocked": "Blocked",
+         "overdue": "Overdue", "verified": "Completed and verified"}
+PILOT_ORDER = {"overdue": 0, "blocked": 1, "proposed": 2, "unassigned": 3, "accepted": 4, "verified": 5}
+ACCOUNTABLE = ("accepted", "blocked", "overdue", "verified")
+
+
+def accepted_by(db: Session, a: Optional[StandardWorkAssignment], who: Optional[User]) -> bool:
+    """An OFFICIAL assignment this person (its doer or backup) has accepted. Agreeing with a proposal is not acceptance."""
+    if a is None or a.provisional or who is None:
+        return False
+    r = RESPONSIBILITIES.get(a.responsibility_key)
+    if who.id not in (a.person_user_id, a.backup_user_id) and not (r and r.per_owner):
+        return False                             # per-owner work (questions): each owner accepts their own part
+    from app.services import lsw_service as ls
+    r = ls.my_response(db, a, who)
+    return r is not None and r.response == "accepted"
+
+
+def pilot_state(db: Session, a: Optional[StandardWorkAssignment], who: Optional[User], ev: Evaluation) -> str:
+    if a is None:
+        return "unassigned"
+    if not accepted_by(db, a, who):
+        return "proposed"
+    if ev.blockers and ev.open_items:
+        return "blocked"
+    if ev.state == "overdue":
+        return "overdue"
+    if ev.state in ("done", "nothing_due"):
+        return "verified"
+    return "accepted"
+
+
+PILOT_PURPOSE = ("Two-week standard work pilot. Its purpose is to evaluate and improve the operating system: the "
+                 "responsibilities, procedures, due times, evidence rules and management's support. It does not score "
+                 "anyone's performance.")
+
+
+@dataclass
+class PilotView:
+    p: object
+    day_no: int                   # operating day number within the window (0 before it starts)
+    days: int                     # operating days in the window
+    status: str                   # "upcoming" | "running" | "finished"
+
+
+def current_pilot(db: Session, today: date) -> Optional[PilotView]:
+    from app.models.lsw import LswPilot
+    from app.services import lsw_service as ls
+    p = db.query(LswPilot).filter(LswPilot.cancelled_at.is_(None)).order_by(LswPilot.id.desc()).first()
+    if p is None:
+        return None
+    span = [p.first_day + timedelta(days=i) for i in range((p.last_day - p.first_day).days + 1)]
+    ops = [d for d in span if ls.operating_day(d)]
+    status = "upcoming" if today < p.first_day else "finished" if today > p.last_day else "running"
+    return PilotView(p, sum(1 for d in ops if d <= today), len(ops), status)
+
+
+def set_pilot(db: Session, admin: User, first: date, purpose: str = "", weeks: int = 2):
+    from app.models.lsw import LswPilot
+    if not getattr(admin, "is_admin", False):
+        raise StandardWorkError("Only an administrator sets the pilot.")
+    if weeks < 1 or weeks > 8:
+        raise StandardWorkError("A pilot runs one to eight weeks.")
+    now = datetime.utcnow()
+    for old in db.query(LswPilot).filter(LswPilot.cancelled_at.is_(None)).all():
+        old.cancelled_at = now                   # one pilot at a time; the earlier window stays in the history
+    p = LswPilot(first_day=first, last_day=first + timedelta(days=7 * weeks - 1), purpose=(purpose or PILOT_PURPOSE).strip()[:2000],
+                 set_by_user_id=admin.id)
+    db.add(p)
+    db.flush()
+    return p
+
+
+def owns_items(db: Session, key: str, user: User) -> bool:
+    """Per-owner work: this person owns at least one open item (a Monthly Review question)."""
+    if key != "review_questions":
+        return False
+    from app.models.monthly_review import ReviewIssue
+    return db.query(ReviewIssue).filter(ReviewIssue.owner_user_id == user.id, ReviewIssue.status != "resolved").first() is not None
+
+
+def pilot_review(db: Session, pv: "PilotView", today: date, viewer: User) -> dict:
+    """What the pilot shows about the operating system (never a score of anyone): how management answered, what work the
+    plan missed, what onboarding found, what was improved. Counted from the records within the window."""
+    from app.models.lsw import LswAssignmentResponse, LswProposalEvent, LswUnplannedWork
+    from app.services import lsw_service as ls
+    from app.services import workday_service as wd
+    p = pv.p
+    end = min(today, p.last_day)
+    in_window = lambda dt: dt is not None and p.first_day <= _local_date(dt) <= end
+    vs = ls.inbox(db, today)
+    submitted = [v for v in vs if in_window(v.p.created_at)]
+    decided = [v for v in submitted if v.last_answer is not None and v.status not in ("awaiting_management", "acknowledged")]
+    events = [e for e in db.query(LswProposalEvent).filter(LswProposalEvent.action.in_(ls.DECISIONS)).all() if in_window(e.created_at)]
+    unplanned = [u for u in db.query(LswUnplannedWork).all() if p.first_day <= u.worked_on <= end]
+    by_cat = {}
+    for u in unplanned:
+        by_cat[u.category] = by_cat.get(u.category, 0) + u.minutes
+    responses = [r for r in db.query(LswAssignmentResponse).all() if in_window(r.created_at)]
+    revisions = [x for x in db.query(StandardWorkProcedure).all() if in_window(x.created_at) and x.version > 1]
+    b = board(db, viewer, local_now())
+    rv = wd.review(db, today)
+    return {
+        "suggestions": len(submitted), "decided": len(decided), "decisions": len(events),
+        "late_now": sum(1 for v in vs if v.late), "unplanned_h": round(sum(u.minutes for u in unplanned) / 60, 1),
+        "unplanned_by_cat": sorted(((ls.UNPLANNED_CATEGORIES.get(k, k), round(m / 60, 1)) for k, m in by_cat.items()), key=lambda x: -x[1]),
+        "recurring_unplanned": sum(1 for u in unplanned if u.recurring),
+        "accepted": sum(1 for r in responses if r.response == "accepted"), "concerns": sum(1 for r in responses if r.response == "concerns"),
+        "procedure_revisions": len(revisions),
+        "pilot_counts": b["pilot_counts"], "exceptions": b["exceptions"],
+        "onboarding": {"people": len(rv.people), "complete": sum(1 for _, pr, _, _ in rv.people if pr.count == len(wd.QUESTIONS)),
+                       "sent": sum(1 for _, pr, _, _ in rv.people if pr.sent_at), "eliminate": len(rv.eliminate),
+                       "automate": len(rv.automate), "unknown": len(rv.unknown_to_mgmt), "missing": len(rv.missing)},
+    }
+
+
+def business_exception(ev: Evaluation) -> bool:
+    """A late item or a missed due time, whoever owns it and whatever its acceptance: always shown."""
+    return ev.state == "overdue" or any(i.late and not i.done for i in ev.items)
 
 
 @dataclass
@@ -644,6 +774,11 @@ class Card:
     ev: Evaluation
     role: str                     # "owner" | "backup" | "covering" | "own_accounts" | "own_items" | "unassigned"
     warnings: list = field(default_factory=list)
+    pilot: str = "unassigned"     # PILOT state for this person (LSW-3)
+
+    @property
+    def accountable(self) -> bool:
+        return self.pilot in ACCOUNTABLE
 
 
 def home(db: Session, user: User, now: Optional[datetime] = None) -> dict:
@@ -652,20 +787,22 @@ def home(db: Session, user: User, now: Optional[datetime] = None) -> dict:
     now = now or local_now()
     today = now.date()
     mine, backing, unassigned = [], [], []
-    me_away = ls.away(db, user.id, today)
+    me_off = ls.off(db, user.id, today)
     for key, r in RESPONSIBILITIES.items():
         a = assignment(db, key)
         if a is not None and a.person_user_id == user.id:
-            mine.append(Card(r, a, evaluate(db, key, user, now, lead=True), "owner", warnings(a)))
+            ev = evaluate(db, key, user, now, lead=True)
+            mine.append(Card(r, a, ev, "owner", warnings(a), pilot_state(db, a, user, ev)))
         elif a is not None and a.backup_user_id == user.id:
-            covering = ls.away(db, a.person_user_id, today) is not None and me_away is None
-            c = Card(r, a, evaluate(db, key, a.person, now, lead=True), "covering" if covering else "backup", warnings(a))
+            covering = ls.off(db, a.person_user_id, today) is not None and me_off is None
+            ev = evaluate(db, key, a.person, now, lead=True)
+            c = Card(r, a, ev, "covering" if covering else "backup", warnings(a), pilot_state(db, a, user, ev))
             (mine if covering else backing).append(c)
         elif key == "collections_followup":
             if _can_collect(user):                   # anyone who owns due accounts sees their own follow-ups
                 ev = evaluate(db, key, user, now, lead=False)
                 if ev.items:
-                    mine.append(Card(r, a, ev, "own_accounts"))
+                    mine.append(Card(r, a, ev, "own_accounts", pilot=pilot_state(db, a, user, ev)))
         elif key == "feedback_response" and a is None and user.is_admin:   # management work: every administrator until assigned
             ev = evaluate(db, key, user, now, lead=False)
             if ev.open_items:
@@ -673,11 +810,11 @@ def home(db: Session, user: User, now: Optional[datetime] = None) -> dict:
         elif r.per_owner:                            # work owned item by item: shown to whoever owns items due
             ev = evaluate(db, key, user, now, lead=False)
             if ev.items or ev.blockers:
-                mine.append(Card(r, a, ev, "own_items"))
+                mine.append(Card(r, a, ev, "own_items", pilot=pilot_state(db, a, user, ev)))
         if a is None and user.is_admin and not r.per_owner:
             unassigned.append(r)
-    return {"mine": mine, "backing": backing, "unassigned": unassigned, "now": now, "states": STATES, "away": me_away,
-            "overdue": sum(1 for c in mine if c.ev.state == "overdue")}
+    return {"mine": mine, "backing": backing, "unassigned": unassigned, "now": now, "states": STATES, "away": me_off,
+            "pilot_labels": PILOT, "overdue": sum(1 for c in mine if c.pilot == "overdue")}
 
 
 # --- LSW-1 (D-APP-61): My Day and the management exception board ------------------------------------------------------
@@ -698,7 +835,7 @@ def day(db: Session, user: User, now: Optional[datetime] = None) -> dict:
     now = now or local_now()
     today = now.date()
     sw = home(db, user, now)
-    overdue, due, done, blocked, later = [], [], [], [], []
+    overdue, due, done, blocked, later, proposed = [], [], [], [], [], []
     for c in sw["mine"]:
         how = f"/standard-work/{c.r.key}"
         for i in c.ev.items:
@@ -706,8 +843,12 @@ def day(db: Session, user: User, now: Optional[datetime] = None) -> dict:
                          i.evidence, how)
             if i.done:
                 done.append(e)
+            elif not c.accountable:              # not accepted (or not assigned): shown, never counted as overdue
+                late = i.late or (c.ev.due_at and now > c.ev.due_at and c.ev.state != "off_day")
+                e.detail = f"{i.evidence} · {PILOT[c.pilot].lower()}" + (" · past due for the business" if late else "")
+                proposed.append(e)
             elif c.ev.state == "off_day":
-                e.detail = f"{i.evidence} · next workday"
+                e.detail = f"{i.evidence} · next operating day"
                 later.append(e)
             elif i.late or (c.ev.due_at and now > c.ev.due_at):
                 overdue.append(e)
@@ -735,7 +876,8 @@ def day(db: Session, user: User, now: Optional[datetime] = None) -> dict:
             waiting.append(DayEntry(f"{v.p.proposal_id}: {v.current.title}", f"/my-responsibilities/s/{v.p.id}",
                                     ls.STATUS[v.status], f"waiting on {who}"))
     return {"now": now, "overdue": overdue, "due": due, "done": done, "blocked": blocked, "later": later,
-            "questions": questions, "sw": sw, "waiting": waiting, "workday": _workday(today)}
+            "questions": questions, "sw": sw, "waiting": waiting, "workday": _workday(today), "proposed": proposed,
+            "pilot": current_pilot(db, today)}
 
 
 ORDER = {"overdue": 0, "in_progress": 1, "not_assigned": 2, "nothing_due": 3, "off_day": 3, "done": 4, "no_access": 5}
@@ -749,6 +891,8 @@ class BoardRow:
     ev: Evaluation
     warnings: list = field(default_factory=list)
     away: str = ""                # who is away today and who covers
+    pilot: str = "unassigned"     # PILOT state (LSW-3)
+    exception: bool = False       # a business exception (late), shown whatever the pilot state
 
 
 def board(db: Session, viewer: User, now: Optional[datetime] = None) -> dict:
@@ -786,16 +930,20 @@ def board(db: Session, viewer: User, now: Optional[datetime] = None) -> dict:
             continue
         if a is not None:
             away = ""
-            if ls.away(db, a.person_user_id, today):
-                b_away = a.backup is None or ls.away(db, a.backup_user_id, today) is not None
-                away = (f"{a.person.display_name} is away today" +
-                        ("; nobody covers: the backup is away too." if b_away and a.backup else
+            why = ls.off(db, a.person_user_id, today)
+            if why:
+                b_away = a.backup is None or ls.off(db, a.backup_user_id, today) is not None
+                away = (f"{a.person.display_name} is {'away today' if why.startswith('away') else why}" +
+                        ("; nobody covers: the backup is off too." if b_away and a.backup else
                          "; there is no backup." if b_away else f"; {a.backup.display_name} covers."))
             rows.append(BoardRow(r, a, a.person, evaluate(db, key, a.person, now), warnings(a), away))
         else:
             viewer_ok = _can_collect(viewer) if key == "collections_followup" else True
             ev = evaluate(db, key, viewer if viewer_ok else None, now)
             rows.append(BoardRow(r, None, None, ev))
+    for x in rows:
+        x.pilot = pilot_state(db, x.a, x.who or (x.a.person if x.a else None), x.ev)
+        x.exception = business_exception(x.ev)
     rows.sort(key=lambda x: (ORDER.get(x.ev.state, 9), -len(x.ev.blockers), x.a is not None, x.r.title))
     vs = ls.inbox(db, today)
     week = ls.unplanned_summary(ls.unplanned_for(db, None, today - timedelta(days=6)))
@@ -806,6 +954,9 @@ def board(db: Session, viewer: User, now: Optional[datetime] = None) -> dict:
                   "oldest": max((v.waiting_days for v in vs if v.awaiting_management), default=0)},
         "unplanned": week, "away_today": ls.absences(db, None, today) and [x for x in ls.absences(db, None, today) if x.first_day <= today],
         "proposed": sum(1 for x in rows if x.a is not None and x.a.provisional),
+        "pilot_labels": PILOT, "pilot_counts": {k: sum(1 for x in rows if x.pilot == k) for k in PILOT},
+        "exceptions": sum(1 for x in rows if x.exception), "pilot": current_pilot(db, today),
+        "operating": ls.days_label(ls.days_for()),
         "overdue": sum(1 for x in rows if x.ev.state == "overdue"),
         "blocked": sum(1 for x in rows if x.ev.blockers),
         "unassigned": sum(1 for x in rows if x.a is None and not x.r.per_owner),

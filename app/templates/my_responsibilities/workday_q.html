@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Help Build Your Workday · {{ n }} of {{ total }}{% endblock %}
+{% block content %}
+<div class="mr-page lsw-page wd-page" id="wd-question" data-question="{{ q.key }}">
+<div class="form-hint">Help Build Your Workday · question {{ n }} of {{ total }} · {{ pr.count }} answered</div>
+<div class="wd-progress" aria-hidden="true"><span style="width: {{ (pr.count * 100 / total)|round|int }}%"></span></div>
+<h1 class="wd-question">{{ q.text }}</h1>
+<p class="form-hint">{{ q.hint }}</p>
+{% if msg %}<div class="alert alert-success" role="status">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+{% if rows %}<ul class="wd-items" id="wd-items">{% for it in rows %}<li><span>{{ it.text }}{% if it.minutes or it.disposition in ('eliminate', 'automate') or it.mgmt_knows == false or it.other %}<br><small class="form-hint">{% if it.minutes %}about {{ it.minutes }} min{% endif %}{% if it.disposition in ('eliminate', 'automate') %} · {{ D[it.disposition]|lower }}{% endif %}{% if it.mgmt_knows == false %} · management may not know{% endif %}{% if it.other %} · {{ it.other.display_name }}{% endif %}</small>{% endif %}</span>
+  <form method="post" action="/my-responsibilities/workday/item/{{ it.id }}/remove"><button class="btn btn-secondary btn-sm" type="submit" aria-label="Remove {{ it.text }}">Remove</button></form></li>{% endfor %}</ul>{% endif %}
+<form method="post" action="/my-responsibilities/workday/q/{{ q.key }}/add" class="wd-form card" id="add">
+  <label for="wd-text"><strong>{{ 'Add another' if rows else 'One thing' }}</strong> <span class="form-hint">· tap the microphone on your keyboard to speak</span></label>
+  <textarea id="wd-text" name="text" maxlength="300" autocapitalize="sentences" autocomplete="off" spellcheck="true" enterkeyhint="done" required
+            placeholder="{{ {'morning': 'For example: unlock the lot and check the cars', 'during_day': 'For example: answer customer calls', 'before_leaving': 'For example: lock the keys away', 'weekly': 'For example: Monday, order parts', 'monthly': 'For example: count the parts shelf', 'unexpected': 'For example: a car will not start for a customer', 'waiting_on': 'For example: parts arriving', 'reminding': 'For example: turning in receipts', 'management_help': 'For example: a quicker answer on repairs over $500', 'eliminate': 'For example: writing the same thing in two places'}[q.key] }}"></textarea>
+  {% if q.recurring %}
+  <fieldset class="wd-chips"><legend>Roughly how long each time? (optional)</legend>
+    {% for m in minutes %}<label><input type="radio" name="minutes" value="{{ m }}"><span>{{ m if m < 60 else (m // 60) ~ ' h' }}{{ ' min' if m < 60 }}{{ '+' if loop.last }}</span></label>{% endfor %}</fieldset>
+  <fieldset class="wd-chips"><legend>Before we make it standard: is it needed?</legend>
+    {% for k, label in D.items() %}<label><input type="radio" name="disposition" value="{{ k }}"><span>{{ label }}</span></label>{% endfor %}</fieldset>
+  {% endif %}
+  {% if q.recurring or q.key == 'unexpected' %}
+  <fieldset class="wd-chips"><legend>Does management know you do this?</legend>
+    <label><input type="radio" name="mgmt_knows" value="yes"><span>Yes</span></label>
+    <label><input type="radio" name="mgmt_knows" value="no"><span>Probably not</span></label></fieldset>
+  {% endif %}
+  {% if q.key == 'eliminate' %}
+  <fieldset class="wd-chips"><legend>Which is it?</legend>
+    <label><input type="radio" name="disposition" value="eliminate"><span>Eliminate it</span></label>
+    <label><input type="radio" name="disposition" value="automate"><span>Automate it</span></label>
+    <label><input type="radio" name="disposition" value="unsure"><span>Not sure</span></label></fieldset>
+  {% endif %}
+  {% if q.who %}
+  <div class="form-group"><label for="wd-who">Who? (optional)</label>
+    <select id="wd-who" name="other_user_id"><option value="">Someone else / not a person</option>{% for u in people %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}</select></div>
+  {% endif %}
+  <div class="wd-nav">
+    <button class="btn btn-primary" type="submit" name="then" value="stay">Save and add another</button>
+    {% if next %}<button class="btn btn-secondary" type="submit" name="then" value="next">Save and next</button>{% endif %}
+  </div>
+</form>
+<div class="wd-nav">
+  {% if not rows %}<form method="post" action="/my-responsibilities/workday/q/{{ q.key }}/nothing"><button class="btn btn-secondary" type="submit">Nothing for this one</button></form>{% endif %}
+  {% if next %}<a class="btn btn-secondary" href="/my-responsibilities/workday/q/{{ next }}" id="wd-next">{{ 'Next question' if rows else 'Skip for now' }}</a>{% else %}<a class="btn btn-primary" href="/my-responsibilities/workday/" id="wd-next">Review and send</a>{% endif %}
+  {% if prev %}<a class="btn btn-secondary" href="/my-responsibilities/workday/q/{{ prev }}">Back</a>{% endif %}
+</div>
+<p class="form-hint" style="margin-top:14px;">Everything is saved as you go: you can stop and come back on any phone. <a href="/my-responsibilities/workday/">See all questions</a> · <a href="/purchases/new">New purchase</a></p>
+</div>
+{% endblock %}

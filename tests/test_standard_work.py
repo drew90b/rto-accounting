@@ -172,7 +172,11 @@ def test_my_actions_answers_the_five_questions_for_the_owner_and_shows_cover_to_
     assign(admin_client, "shop_readiness", emp, backup=admin, esc=admin, due="00:00")   # already past due today
     page = employee_client.get("/my-actions/").text
     card = page[page.index('id="sw-card-shop_readiness"'):]
-    assert "My standard work" in page and "Overdue" in card                             # what is overdue
+    assert "Not yet accepted" in card and "Business exception" in card and ">Overdue<" not in card   # LSW-3: not accepted
+    employee_client.post("/my-responsibilities/respond/shop_readiness", data={"response": "accepted"}, follow_redirects=False)
+    page = employee_client.get("/my-actions/").text
+    card = page[page.index('id="sw-card-shop_readiness"'):]
+    assert "My standard work" in page and ">Overdue<" in card                           # accepted: what is overdue
     assert "give it a next action" in card                                              # what to do today, linked
     assert "How to do this" in card and "/standard-work/shop_readiness" in card         # how
     assert "If you can't: tell Test Admin" in card or "If you can't: tell" in card       # who to tell

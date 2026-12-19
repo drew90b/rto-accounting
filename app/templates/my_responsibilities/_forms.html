@@ -1,7 +1,7 @@
 {# Shared LSW-2 form pieces (D-APP-61). #}
 {% macro suggestion_fields(kinds, R, cur=None, pre_kind='', pre_key='', with_kind=True) %}
   {% if with_kind %}<div class="form-group"><label for="kind">What is it about?</label>
-    <select id="kind" name="kind" required><option value="">Choose</option>{% for k, label in kinds.items() %}<option value="{{ k }}" {% if k == pre_kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <select id="kind" name="kind" required><option value="">Choose</option>{% for k, label in kinds.items() if k != 'workday' %}<option value="{{ k }}" {% if k == pre_kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
   <div class="form-group"><label for="responsibility_key">Which responsibility? <span class="form-hint">(optional; needed for a change)</span></label>
     <select id="responsibility_key" name="responsibility_key"><option value="">None, or a new one</option>{% for k, r in R.items() %}<option value="{{ k }}" {% if k == pre_key %}selected{% endif %}>{{ r.title }}</option>{% endfor %}</select></div>{% endif %}
   <div class="form-group"><label for="title">In a few words</label><input id="title" name="title" maxlength="200" required value="{{ cur.title if cur else '' }}" placeholder="e.g. Check the lot every morning before 9"></div>
