@@ -3,6 +3,7 @@
 {% block content %}{% set p = procs[0] %}
 <div class="shop-page" style="max-width:760px;">
 <div class="page-header"><h1 class="page-title">{{ r.title }}</h1></div>
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
 {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
 <div class="card" id="what">
   <div class="form-hint">{{ r.role }} · {{ frequencies[r.frequency] }} · due {{ a.due_time if a else r.due_time }}{% if r.frequency == 'weekly' %} on {{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][r.due_weekday] }}{% endif %} · <a href="{{ r.url }}">Open the page</a> · <a href="/standard-work/{{ r.key }}/print">Print</a></div>
@@ -15,17 +16,32 @@
   <h2 class="card-title">How to do it (version {{ p.version }})</h2>
   <ol class="sw-steps">{% for s in p.steps %}<li>{{ s }}</li>{% endfor %}</ol>
   {% if p.video_url %}<p><a href="{{ p.video_url }}" target="_blank" rel="noopener">Watch the video</a></p>{% endif %}
-  <p class="form-hint">Version {{ p.version }}{% if p.created_at %}, {{ p.created_at.strftime('%b %-d, %Y') }} by {{ p.author }}{% endif %}: {{ p.change_reason }}</p>
+  <p class="form-hint">Version {{ p.version }}{% if p.created_at %}, {{ p.created_at.strftime('%b %-d, %Y') }} by {{ p.author }}{% if p.reviewer and p.reviewer != p.author %}, approved by {{ p.reviewer }}{% endif %}{% endif %}: {{ p.change_reason }}</p>
 </div>
 {% if procs|length > 1 %}<div class="card"><details><summary class="card-title">Earlier versions ({{ procs|length - 1 }})</summary>
-  {% for q in procs[1:] %}<div class="form-hint" style="margin-top:6px;"><strong>Version {{ q.version }}</strong>{% if q.created_at %}, {{ q.created_at.strftime('%b %-d, %Y') }} by {{ q.author }}{% endif %}: {{ q.change_reason }}<ol>{% for s in q.steps %}<li>{{ s }}</li>{% endfor %}</ol></div>{% endfor %}
+  {% for q in procs[1:] %}<div class="form-hint" style="margin-top:6px;"><strong>Version {{ q.version }}</strong>{% if q.created_at %}, {{ q.created_at.strftime('%b %-d, %Y') }} by {{ q.author }}{% if q.reviewer %}, approved by {{ q.reviewer }}{% endif %}{% endif %}: {{ q.change_reason }}<ol>{% for s in q.steps %}<li>{{ s }}</li>{% endfor %}</ol></div>{% endfor %}
 </details></div>{% endif %}
-{% if is_admin %}<div class="card" id="revise"><details><summary class="card-title">Revise the procedure (administrator)</summary>
+{% set pend = reviews.pending %}
+{% if is_admin and pend %}<div class="card lsw-card" id="review"><h2 class="card-title">Version {{ pend.version }} is waiting for a second administrator</h2>
+  <p class="form-hint">Written by {{ pend.author }} on {{ pend.created_at.strftime('%b %-d') }}: {{ pend.change_reason }}. Until it is approved, everyone sees version {{ p.version }} above.</p>
+  <ol class="sw-steps">{% for s in pend.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  {% if pend.video_url %}<p><a href="{{ pend.video_url }}" target="_blank" rel="noopener">Video</a></p>{% endif %}
+  {% if pend.author_id == user_id %}<p class="form-hint">You wrote it: another administrator approves it.</p>
+  {% else %}<form method="post" action="/standard-work/{{ r.key }}/procedure/review" class="shop-form"><input type="hidden" name="proc_id" value="{{ pend.id }}">
+    <div class="form-group"><label for="rv-note">Note (needed to reject: the author sees it)</label><textarea id="rv-note" name="note" maxlength="1000"></textarea></div>
+    <button class="btn btn-primary" type="submit" name="action" value="approve">Approve version {{ pend.version }}</button>
+    <button class="btn btn-secondary" type="submit" name="action" value="reject">Not approved</button></form>{% endif %}
+</div>{% endif %}
+{% if is_admin and reviews.rejected %}<div class="card"><details><summary class="card-title">Not approved ({{ reviews.rejected|length }})</summary>
+  {% for q in reviews.rejected %}<div class="form-hint" style="margin-top:6px;"><strong>Version {{ q.version }}</strong> by {{ q.author }}: {{ q.change_reason }} · not approved by {{ q.reviewer }}: {{ q.review_note }}</div>{% endfor %}
+</details></div>{% endif %}
+{% if is_admin and not pend %}<div class="card" id="revise"><details><summary class="card-title">Revise the procedure (administrator)</summary>
   <form method="post" action="/standard-work/{{ r.key }}/procedure">
     <div class="form-group"><label for="sw-body">Steps, one per line</label><textarea id="sw-body" name="body" rows="10" style="width:100%;" required>{{ p.steps|join('\n') }}</textarea></div>
     <div class="form-group"><label for="sw-video">Video link (optional)</label><input id="sw-video" type="url" name="video_url" value="{{ p.video_url or '' }}" style="max-width:100%;"></div>
     <div class="form-group"><label for="sw-reason">Why it is changing</label><input id="sw-reason" type="text" name="reason" maxlength="500" required style="max-width:100%;"></div>
-    <button type="submit" class="btn btn-primary">Save as version {{ p.version + 1 }}</button>
+    <p class="form-hint">A second administrator must approve it before it takes effect (LSW-4).</p>
+    <button type="submit" class="btn btn-primary">Propose the new version</button>
   </form></details></div>{% endif %}
 </div>
 {% endblock %}

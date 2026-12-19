@@ -224,3 +224,63 @@ def test_the_pilot_window_is_shown_to_everyone_and_reviews_the_system_not_people
         assert 'id="day-pilot"' in employee_client.get("/my-day/").text and "testing the system, not you" in employee_client.get("/my-day/").text
     assert employee_client.get("/standard-work/pilot", follow_redirects=False).status_code == 403
     assert "Give the first day" in loc(admin_client.post("/standard-work/pilot", data={"first_day": "x"}, follow_redirects=False))
+
+
+# --- LSW-4: procedure revisions need a second administrator ------------------------------------------------------------
+
+def test_a_revision_takes_effect_only_when_a_second_administrator_approves_and_a_rejection_says_why(admin_client, db, _override_db):
+    from tests.conftest import _signed_in_client
+    admin = user(db, "testadmin")
+    svc.revise(db, admin, "purchase_review", "Step one\nStep two", "", "Shorter")
+    db.commit()
+    assert svc.procedures(db, "purchase_review")[0].version == 1                        # still the built-in version
+    pend = svc.procedure_reviews(db, "purchase_review")["pending"]
+    assert pend.version == 2 and pend.status == "pending"
+    try:
+        svc.revise(db, admin, "purchase_review", "Other", "", "Again")
+        raise AssertionError("a second pending revision was allowed")
+    except svc.StandardWorkError as e:
+        assert "already waiting" in str(e)
+    admin2 = _signed_in_client(_override_db, "testadmin2", "admin")
+    a2 = user(db, "testadmin2")
+    # management standard work: after 2 operating days the waiting revision is an item for the OTHER administrator
+    from app.models.standard_work import StandardWorkProcedure
+    row = db.get(StandardWorkProcedure, pend.id)
+    row.created_at = datetime(2026, 11, 4, 16, 0)
+    db.commit()
+    ev = svc.evaluate(db, "feedback_response", a2, MON)
+    assert any("Procedure revision" in i.label and not i.done for i in ev.items)
+    assert not any("Procedure revision" in i.label for i in svc.evaluate(db, "feedback_response", admin, MON).items)
+    assert "at least 10 characters" in loc(admin2.post("/standard-work/purchase_review/procedure/review", follow_redirects=False,
+                                                       data={"proc_id": str(pend.id), "action": "reject", "note": "no"}))
+    admin2.post("/standard-work/purchase_review/procedure/review", follow_redirects=False,
+                data={"proc_id": str(pend.id), "action": "reject", "note": "Step two is missing the receipt check"})
+    db.expire_all()
+    assert svc.procedures(db, "purchase_review")[0].version == 1
+    assert svc.procedure_reviews(db, "purchase_review")["rejected"][0].review_note == "Step two is missing the receipt check"
+    page = admin_client.get("/standard-work/purchase_review").text
+    assert "Not approved (1)" in page and "missing the receipt check" in page
+    svc.revise(db, admin, "purchase_review", "Step one\nCheck the receipt", "", "Receipt check added")
+    db.commit()
+    assert svc.procedure_reviews(db, "purchase_review")["pending"].version == 3        # numbers are never reused
+    admin2.__exit__(None, None, None)
+
+
+# --- escalation (LSW-3) ----------------------------------------------------------------------------------------------
+
+def test_accepted_work_overdue_or_blocked_escalates_to_the_named_person(admin_client, employee_client, db, _override_db):
+    from tests.conftest import _signed_in_client
+    admin, emp = user(db, "testadmin"), user(db, "testemployee")
+    svc.assign(db, admin, "frazer_exports", emp.id, None, admin.id, "09:00")
+    db.commit()
+    early = datetime(2026, 11, 9, 10, 0)                                                # 1 hour past due
+    assert not svc.home(db, admin, MON)["escalated"]                                    # not accepted: no escalation
+    ls.respond(db, emp, "frazer_exports", "accepted")
+    db.commit()
+    assert not svc.home(db, admin, early)["escalated"]                                  # under 2 hours: the person's own
+    esc = svc.home(db, admin, MON)["escalated"]
+    assert [c.r.key for c in esc] == ["frazer_exports"]
+    d = svc.day(db, admin, MON)
+    assert d["escalated"] and "Testemployee" in d["escalated"][0].source
+    row = [x for x in svc.board(db, admin, MON)["rows"] if x.r.key == "frazer_exports"][0]
+    assert row.escalated_to == "Testadmin"

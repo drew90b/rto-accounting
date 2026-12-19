@@ -394,6 +394,20 @@ def _feedback(db: Session, person: Optional[User], now: datetime, lead: bool) ->
     for e in ls.decided_on(db, person, today):
         ev.items.append(Item(f"{e.proposal.proposal_id}: {e.proposal.revisions[-1].title}", f"/standard-work/feedback/{e.proposal.id}",
                              True, f"{ls.ACTION_LABEL[e.action].lower()} today"))
+    for pr in pending_revisions(db):                 # LSW-4: a revision another administrator wrote waits for a decision
+        if pr.author_user_id == person.id:
+            continue
+        waited = _workdays_since(_local_date(pr.created_at), today)
+        if waited >= ls.RESPONSE_DAYS:
+            ev.items.append(Item(f"Procedure revision: {RESPONSIBILITIES[pr.responsibility_key].title if pr.responsibility_key in RESPONSIBILITIES else pr.responsibility_key}"
+                                 f" version {pr.version} ({pr.author.display_name})", f"/standard-work/{pr.responsibility_key}#review",
+                                 False, f"waiting {waited} operating day{'s' if waited != 1 else ''} for a second administrator",
+                                 late=waited > ls.RESPONSE_DAYS))
+    for pr in db.query(StandardWorkProcedure).all():
+        when = pr.approved_at if pr.approved_by_user_id == person.id else pr.rejected_at if pr.rejected_by_user_id == person.id else None
+        if when is not None and _local_date(when) == today and pr.author_user_id != person.id:
+            ev.items.append(Item(f"Procedure revision: {pr.responsibility_key} version {pr.version}", f"/standard-work/{pr.responsibility_key}",
+                                 True, f"{'approved' if pr.approved_at else 'not approved'} today"))
     waiting = [v for v in vs if v.awaiting_management]
     support = [v for v in waiting if v.p.kind == "support"]
     if support:
@@ -483,6 +497,7 @@ _ALL = (
         "How many suggestions are waiting and how long the oldest has waited. Reported apart from the work done.",
         "/standard-work/feedback/",
         "Open Suggestions. Those waiting longest are first; requests for support come before ideas.\n"
+        "Procedure revisions another administrator wrote wait for you too: open each, then approve it or say why not.\n"
         "Read the suggestion and its history. If anything is unclear, ask: the question goes to the person and the clock stops.\n"
         "Decide: approve, not approve (say why: the person sees it), or defer with a reason and the date it comes back.\n"
         "Approval is agreement only. To make a responsibility official, change it on Standard work and assign it.\n"
@@ -589,18 +604,68 @@ class Procedure:
     change_reason: str
     author: str
     created_at: Optional[datetime]
+    status: str = "approved"      # approved | pending | rejected (LSW-4)
+    id: Optional[int] = None
+    author_id: Optional[int] = None
+    reviewer: str = ""
+    review_note: str = ""
+
+
+def _proc(p: StandardWorkProcedure) -> Procedure:
+    status = "rejected" if p.rejected_at else "approved" if p.approved_at else "pending"
+    who = p.rejected_by if p.rejected_at else p.approved_by
+    return Procedure(p.version, [s for s in p.body.splitlines() if s.strip()], p.video_url, p.change_reason,
+                     p.author.display_name, p.created_at, status, p.id, p.author_user_id,
+                     who.display_name if who else "", p.review_note or "")
 
 
 def procedures(db: Session, key: str) -> list:
-    """Every version, newest first. Version 1 is the built-in procedure unless an administrator replaced it."""
+    """The versions in force now and before, newest first (approved ones only). Version 1 is the built-in procedure unless
+    an administrator replaced it. LSW-4: a revision counts only once a second administrator approved it."""
     r = get(key)
     rows = (db.query(StandardWorkProcedure).filter(StandardWorkProcedure.responsibility_key == key)
             .order_by(StandardWorkProcedure.version.desc()).all())
-    out = [Procedure(p.version, [s for s in p.body.splitlines() if s.strip()], p.video_url, p.change_reason,
-                     p.author.display_name, p.created_at) for p in rows]
+    out = [_proc(p) for p in rows if p.approved_at is not None]
     if not any(p.version == 1 for p in out):
         out.append(Procedure(1, r.procedure.splitlines(), None, "Built-in first version (D-APP-51 pilot)", "Development", None))
     return out
+
+
+def procedure_reviews(db: Session, key: str) -> dict:
+    """LSW-4: the revision waiting for a second administrator (if any) and the rejected ones, for the procedure page."""
+    rows = (db.query(StandardWorkProcedure).filter(StandardWorkProcedure.responsibility_key == key)
+            .order_by(StandardWorkProcedure.version.desc()).all())
+    return {"pending": next((_proc(p) for p in rows if p.approved_at is None and p.rejected_at is None), None),
+            "rejected": [_proc(p) for p in rows if p.rejected_at is not None]}
+
+
+def pending_revisions(db: Session) -> list:
+    return (db.query(StandardWorkProcedure).filter(StandardWorkProcedure.approved_at.is_(None),
+                                                   StandardWorkProcedure.rejected_at.is_(None))
+            .order_by(StandardWorkProcedure.id).all())
+
+
+def review_revision(db: Session, admin: User, proc_id: int, action: str, note: str = "") -> StandardWorkProcedure:
+    """LSW-4: a different administrator approves (it takes effect now) or rejects with the reason (the author sees it)."""
+    if not getattr(admin, "is_admin", False):
+        raise StandardWorkError("Only an administrator can approve a procedure.")
+    p = db.get(StandardWorkProcedure, proc_id)
+    if p is None or p.approved_at is not None or p.rejected_at is not None:
+        raise StandardWorkError("That revision is not waiting for approval.")
+    if p.author_user_id == admin.id:
+        raise StandardWorkError("A second administrator approves a revision: not the one who wrote it.")
+    note = (note or "").strip()
+    now = datetime.utcnow()
+    if action == "approve":
+        p.approved_at, p.approved_by_user_id, p.review_note = now, admin.id, note[:1000] or None
+    elif action == "reject":
+        if len(note) < 10:
+            raise StandardWorkError("Say why it is not approved (at least 10 characters): the author sees it.")
+        p.rejected_at, p.rejected_by_user_id, p.review_note = now, admin.id, note[:1000]
+    else:
+        raise StandardWorkError("Choose approve or reject.")
+    db.flush()
+    return p
 
 
 def revise(db: Session, admin: User, key: str, body: str, video_url: str, reason: str) -> StandardWorkProcedure:
@@ -614,9 +679,13 @@ def revise(db: Session, admin: User, key: str, body: str, video_url: str, reason
         raise StandardWorkError("Say why the procedure is changing.")
     if video_url and not video_url.lower().startswith(("http://", "https://")):
         raise StandardWorkError("The video link must start with http:// or https://.")
-    version = procedures(db, key)[0].version + 1
+    if procedure_reviews(db, key)["pending"] is not None:
+        raise StandardWorkError("A revision is already waiting for a second administrator: approve or reject it first.")
+    top = db.query(StandardWorkProcedure).filter(StandardWorkProcedure.responsibility_key == key) \
+        .order_by(StandardWorkProcedure.version.desc()).first()
+    version = max(procedures(db, key)[0].version, top.version if top else 0) + 1
     p = StandardWorkProcedure(responsibility_key=key, version=version, body=body[:8000], video_url=video_url or None,
-                              change_reason=reason[:500], author_user_id=admin.id)
+                              change_reason=reason[:500], author_user_id=admin.id)   # pending until a second admin approves
     db.add(p)
     db.flush()
     return p
@@ -762,6 +831,19 @@ def pilot_review(db: Session, pv: "PilotView", today: date, viewer: User) -> dic
     }
 
 
+ESCALATE_AFTER = timedelta(hours=2)     # provisional (LSW-3): accepted work this late goes to the person named "tell"
+
+
+def escalates(a: Optional[StandardWorkAssignment], pilot: str, ev: Evaluation, now: datetime) -> bool:
+    """Accepted work that is blocked, or overdue by ESCALATE_AFTER (or with an item already late), goes to the person the
+    assignment names to tell. Work not accepted never escalates to a person: it stays a business exception on the board."""
+    if a is None or a.escalate_to_user_id is None:
+        return False
+    if pilot == "blocked":
+        return True
+    return pilot == "overdue" and (any(i.late and not i.done for i in ev.items) or (ev.due_at is not None and now - ev.due_at >= ESCALATE_AFTER))
+
+
 def business_exception(ev: Evaluation) -> bool:
     """A late item or a missed due time, whoever owns it and whatever its acceptance: always shown."""
     return ev.state == "overdue" or any(i.late and not i.done for i in ev.items)
@@ -786,7 +868,7 @@ def home(db: Session, user: User, now: Optional[datetime] = None) -> dict:
     from app.services import lsw_service as ls
     now = now or local_now()
     today = now.date()
-    mine, backing, unassigned = [], [], []
+    mine, backing, unassigned, escalated = [], [], [], []
     me_off = ls.off(db, user.id, today)
     for key, r in RESPONSIBILITIES.items():
         a = assignment(db, key)
@@ -813,7 +895,13 @@ def home(db: Session, user: User, now: Optional[datetime] = None) -> dict:
                 mine.append(Card(r, a, ev, "own_items", pilot=pilot_state(db, a, user, ev)))
         if a is None and user.is_admin and not r.per_owner:
             unassigned.append(r)
+        if a is not None and a.escalate_to_user_id == user.id and a.person_user_id != user.id and not r.per_owner:
+            ev = evaluate(db, key, a.person, now, lead=True)
+            st = pilot_state(db, a, a.person, ev)
+            if escalates(a, st, ev, now):
+                escalated.append(Card(r, a, ev, "escalated", warnings(a), st))
     return {"mine": mine, "backing": backing, "unassigned": unassigned, "now": now, "states": STATES, "away": me_off,
+            "escalated": escalated,
             "pilot_labels": PILOT, "overdue": sum(1 for c in mine if c.pilot == "overdue")}
 
 
@@ -875,7 +963,11 @@ def day(db: Session, user: User, now: Optional[datetime] = None) -> dict:
                 f"management, {v.waiting_days} workday{'s' if v.waiting_days != 1 else ''}" + (" (late)" if v.late else ""))
             waiting.append(DayEntry(f"{v.p.proposal_id}: {v.current.title}", f"/my-responsibilities/s/{v.p.id}",
                                     ls.STATUS[v.status], f"waiting on {who}"))
-    return {"now": now, "overdue": overdue, "due": due, "done": done, "blocked": blocked, "later": later,
+    escalated = [DayEntry(f"{c.r.title}: {PILOT[c.pilot].lower()}", f"/standard-work/{c.r.key}" if not user.is_admin else "/standard-work/board",
+                          f"Escalated: {c.a.person.display_name}" + (f" (backup {c.a.backup.display_name})" if c.a.backup else ""),
+                          "; ".join(t for t, _ in c.ev.blockers[:1]) or f"{len(c.ev.open_items)} open item(s), due {c.ev.due_at:%-I:%M %p}"
+                          if c.ev.due_at else f"{len(c.ev.open_items)} open item(s)") for c in sw["escalated"]]
+    return {"now": now, "overdue": overdue, "due": due, "done": done, "blocked": blocked, "later": later, "escalated": escalated,
             "questions": questions, "sw": sw, "waiting": waiting, "workday": _workday(today), "proposed": proposed,
             "pilot": current_pilot(db, today)}
 
@@ -893,6 +985,7 @@ class BoardRow:
     away: str = ""                # who is away today and who covers
     pilot: str = "unassigned"     # PILOT state (LSW-3)
     exception: bool = False       # a business exception (late), shown whatever the pilot state
+    escalated_to: str = ""        # LSW-3: the person it has gone to
 
 
 def board(db: Session, viewer: User, now: Optional[datetime] = None) -> dict:
@@ -944,6 +1037,8 @@ def board(db: Session, viewer: User, now: Optional[datetime] = None) -> dict:
     for x in rows:
         x.pilot = pilot_state(db, x.a, x.who or (x.a.person if x.a else None), x.ev)
         x.exception = business_exception(x.ev)
+        if x.a is not None and not x.r.per_owner and escalates(x.a, x.pilot, x.ev, now):
+            x.escalated_to = x.a.escalate_to.display_name
     rows.sort(key=lambda x: (ORDER.get(x.ev.state, 9), -len(x.ev.blockers), x.a is not None, x.r.title))
     vs = ls.inbox(db, today)
     week = ls.unplanned_summary(ls.unplanned_for(db, None, today - timedelta(days=6)))

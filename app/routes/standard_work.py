@@ -33,7 +33,8 @@ HOME = "/standard-work/"
 
 def _ctx(db, key):
     r = svc.get(key)
-    return {"r": r, "a": svc.assignment(db, key), "procs": svc.procedures(db, key), "frequencies": svc.FREQUENCIES}
+    return {"r": r, "a": svc.assignment(db, key), "procs": svc.procedures(db, key), "frequencies": svc.FREQUENCIES,
+            "reviews": svc.procedure_reviews(db, key)}
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -182,7 +183,7 @@ def procedure(key: str, request: Request, db: Session = Depends(get_db), user: U
         ctx = _ctx(db, key)
     except svc.StandardWorkError:
         return RedirectResponse("/my-actions/", status_code=303)
-    return templates.TemplateResponse("standard_work/procedure.html", {"request": request, **ctx, "is_admin": user.is_admin,
+    return templates.TemplateResponse("standard_work/procedure.html", {"request": request, **ctx, "is_admin": user.is_admin, "user_id": user.id,
                                                                        "msg": msg, "error": error})
 
 
@@ -217,4 +218,19 @@ def revise(key: str, db: Session = Depends(get_db), user: User = Depends(require
         db.rollback()
         return RedirectResponse(f"{HOME}{key}?error={quote(str(e))}#revise", status_code=303)
     db.commit()
-    return RedirectResponse(f"{HOME}{key}?msg={quote('New version saved. Earlier versions are kept.')}", status_code=303)
+    return RedirectResponse(f"{HOME}{key}?msg={quote('Saved. It takes effect when a second administrator approves it; until then everyone sees the current version.')}#review",
+                            status_code=303)
+
+
+@router.post("/{key}/procedure/review")
+def review_revision(key: str, db: Session = Depends(get_db), user: User = Depends(require_admin), proc_id: str = Form(""),
+                    action: str = Form(""), note: str = Form("")):
+    """LSW-4 (D-APP-63): a second administrator approves or rejects a procedure revision."""
+    try:
+        svc.review_revision(db, user, int(proc_id) if proc_id.isdigit() else 0, action, note)
+    except svc.StandardWorkError as e:
+        db.rollback()
+        return RedirectResponse(f"{HOME}{key}?error={quote(str(e))}#review", status_code=303)
+    db.commit()
+    msg = "Approved: this version is now in force." if action == "approve" else "Not approved. The author sees why."
+    return RedirectResponse(f"{HOME}{key}?msg={quote(msg)}", status_code=303)

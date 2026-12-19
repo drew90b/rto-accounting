@@ -50,5 +50,13 @@ class StandardWorkProcedure(Base):
     change_reason = Column(Text, nullable=False)
     author_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    # LSW-4 (D-APP-63): a revision takes effect only when a DIFFERENT administrator approves it. Set once, never changed.
+    approved_at = Column(DateTime, nullable=True)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    rejected_at = Column(DateTime, nullable=True)
+    rejected_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    review_note = Column(Text, nullable=True)
 
     author = relationship("User", foreign_keys=[author_user_id])
+    approved_by = relationship("User", foreign_keys=[approved_by_user_id])
+    rejected_by = relationship("User", foreign_keys=[rejected_by_user_id])

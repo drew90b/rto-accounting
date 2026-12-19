@@ -22,6 +22,7 @@
   <div class="sw-head"><strong>{{ x.r.title }}</strong>
     <span class="badge pilot-{{ x.pilot }}">{{ b.pilot_labels[x.pilot] }}</span>
     {% if x.exception and x.pilot != 'overdue' %}<span class="badge pilot-exception">Business exception</span>{% endif %}
+    {% if x.escalated_to %}<span class="badge pilot-overdue">Escalated to {{ x.escalated_to }}</span>{% endif %}
     {% if ev.state in ('off_day', 'no_access') %}<span class="badge sw-badge-{{ ev.state }}">{{ b.states[ev.state] }}</span>{% endif %}
     {% if x.a and x.a.provisional %}<span class="badge badge-purple">Proposed assignment</span>{% endif %}</div>
   <div class="form-hint">{% if x.r.per_owner %}{% if x.who %}Owner: {{ x.who.display_name }}{% else %}No owner: an administrator assigns them on Monthly Review{% endif %}{% if x.a %} · accountable {{ x.a.person.display_name }}{% endif %}{% elif x.a %}Does it: {{ x.a.person.display_name }}{% if x.a.backup %} · backup {{ x.a.backup.display_name }}{% endif %}{% if x.a.escalate_to %} · tell {{ x.a.escalate_to.display_name }}{% endif %}{% else %}Nobody owns this: shown as it stands today{% endif %}

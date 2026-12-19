@@ -59,7 +59,8 @@ def test_assignment_needs_an_administrator_a_different_backup_and_keeps_history(
     assert "Assignment history (2)" in admin_client.get(HOME).text
 
 
-def test_procedures_ship_a_first_version_revisions_need_a_reason_and_everyone_can_read_and_print(admin_client, employee_client, db):
+def test_procedures_ship_a_first_version_revisions_need_a_reason_and_everyone_can_read_and_print(admin_client, employee_client, db,
+                                                                                                  _override_db):
     page = employee_client.get(f"{HOME}{PKEY}").text
     assert "How to do it (version 1)" in page and PSTEP in page and "There is nothing to tick" in page
     assert "Revise the procedure" not in page
@@ -71,7 +72,20 @@ def test_procedures_ship_a_first_version_revisions_need_a_reason_and_everyone_ca
     admin_client.post(f"{HOME}{PKEY}/procedure", follow_redirects=False,
                       data={"body": "Check every ad\nRemove gone cars first", "reason": "Shorter", "video_url": "https://example.test/v"})
     page = employee_client.get(f"{HOME}{PKEY}").text
+    assert "How to do it (version 1)" in page                                           # LSW-4: not in force until approved
+    from app.models.standard_work import StandardWorkProcedure
+    from tests.conftest import _signed_in_client
+    pend = db.query(StandardWorkProcedure).one()
+    assert "second administrator approves" in loc(admin_client.post(f"{HOME}{PKEY}/procedure/review", follow_redirects=False,
+                                                                     data={"proc_id": str(pend.id), "action": "approve"}))
+    admin2 = _signed_in_client(_override_db, "testadmin2", "admin")
+    assert "waiting for a second administrator" in admin2.get(f"{HOME}{PKEY}").text
+    assert "Approved" in loc(admin2.post(f"{HOME}{PKEY}/procedure/review", follow_redirects=False,
+                                         data={"proc_id": str(pend.id), "action": "approve"}))
+    admin2.__exit__(None, None, None)
+    page = employee_client.get(f"{HOME}{PKEY}").text
     assert "How to do it (version 2)" in page and "Watch the video" in page and "Earlier versions (1)" in page
+    assert "approved by Testadmin2" in page
     printed = employee_client.get(f"{HOME}{PKEY}/print").text
     assert "Remove gone cars first" in printed and "version 2" in printed and "<nav" not in printed
 

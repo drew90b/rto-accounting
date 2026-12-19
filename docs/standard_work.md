@@ -202,3 +202,17 @@ and they stay proposed; official assignments never created; used suggestion numb
 
 **Migration `lsw02`** (from `lswm1`): `lsw_workday_items`, `lsw_workday_marks`, `lsw_schedules`, `lsw_pilots`,
 `lsw_imports`. Downgrade refuses while any holds rows.
+
+## 15. Escalation (LSW-3) and two-person procedure approval (LSW-4) (D-APP-63)
+
+**Escalation.** Accepted work that is **blocked**, or **overdue** by 2 hours or more (or with an item already late), goes to
+the person the assignment names to tell: it appears on their My Day under "Escalated to you" and on the board as
+"Escalated to …". Work nobody has accepted never escalates to a person; it stays a business exception on the board for
+management. Derived from the records each time (nothing stored); 2 hours is provisional.
+
+**Two-person procedure approval.** An administrator's revision of a procedure is saved as *pending*. It takes effect only
+when a **different** administrator approves it; until then everyone sees the version in force. Rejecting needs a reason
+(at least 10 characters), shown on the procedure page. One pending revision per responsibility at a time; version numbers
+are never reused. A revision waiting 2 or more operating days becomes an item of the other administrators' management
+standard work ("Answer employees' suggestions"). Migration `lsw03` adds the approval columns; revisions saved before it
+stay in force, recorded as approved by their author when saved.
