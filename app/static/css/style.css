@@ -690,3 +690,7 @@ table a:hover { text-decoration: underline; }
 .wd-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .wd-table th, .wd-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
 @media (max-width: 700px) { .wd-table { font-size: 13px; } }
+
+/* Show password (Drew, 2026-12-19) */
+.show-password { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; color: #374151; cursor: pointer; }
+.show-password input { width: 20px; height: 20px; margin: 0; }

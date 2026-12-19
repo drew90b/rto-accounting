@@ -470,3 +470,24 @@ def test_a_correct_password_change_still_works_after_a_few_misses(anon_client, d
         "current_password": TEST_PASSWORD, "new_password": "new password 12345",
         "confirm_password": "new password 12345"})
     assert r.status_code == 303
+
+
+# Drew, 2026-12-19: people must be able to see the password they type, and change their own.
+def test_sign_in_page_offers_show_password(anon_client):
+    html = anon_client.get("/login").text
+    assert "data-show-password" in html and "Show password" in html
+    assert 'name="password"' in html and "data-password" in html
+
+
+def test_change_password_page_offers_show_password_on_every_box(anon_client, db):
+    make_user(db)
+    login(anon_client)
+    html = anon_client.get("/account/password").text
+    assert "data-show-password" in html
+    assert html.count("data-password minlength") + html.count("data-password required") == 3
+
+
+def test_menu_links_to_change_password(anon_client, db):
+    make_user(db)
+    login(anon_client)
+    assert 'href="/account/password"' in anon_client.get("/purchases/new").text
