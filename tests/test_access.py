@@ -20,6 +20,7 @@ from tests.conftest import TEST_PASSWORD
 EMPLOYEE_ALLOWED = {
     ("GET", "/standard-work/{key}"),               # D-APP-51: procedures are readable by everyone they apply to
     ("GET", "/standard-work/{key}/print"),
+    ("POST", "/standard-work/cash_count/done"),    # D-APP-70: the cash counter (an employee may be the backup) records the count; the service checks who
     ("GET", "/my-day/"),                             # D-APP-61: My Day, built from the person's own lists (read-only)
     ("GET", "/my-responsibilities/"),
     ("POST", "/my-responsibilities/suggest"),

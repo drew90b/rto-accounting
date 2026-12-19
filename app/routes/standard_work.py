@@ -10,6 +10,7 @@ Standard work (D-APP-51; docs/standard_work.md).
   /standard-work/{key}            anyone signed in: the procedure (current version), how completion is known, who does it
   /standard-work/{key}/print      the same, printable
   POST .../assign, .../procedure  administrators only
+  POST /standard-work/cash_count/done  the cash counter, their backup or an administrator: today's count is filed (one tap)
 
 The work itself is done on the existing pages; these pages describe and assign it.
 """
@@ -185,6 +186,18 @@ def procedure(key: str, request: Request, db: Session = Depends(get_db), user: U
         return RedirectResponse("/my-actions/", status_code=303)
     return templates.TemplateResponse("standard_work/procedure.html", {"request": request, **ctx, "is_admin": user.is_admin, "user_id": user.id,
                                                                        "msg": msg, "error": error})
+
+
+@router.post("/cash_count/done")
+def cash_count_done(db: Session = Depends(get_db), user: User = Depends(require_user)):
+    """One tap: today's count is done and the sheet filed (D-APP-70). The service checks who may record it."""
+    try:
+        svc.record_cash_count(db, user)
+    except (svc.StandardWorkError, ValueError) as e:
+        db.rollback()
+        return RedirectResponse(f"/standard-work/cash_count?error={quote(str(e))}", status_code=303)
+    db.commit()
+    return RedirectResponse(f"/standard-work/cash_count?msg={quote('Count recorded for today.')}", status_code=303)
 
 
 @router.get("/{key}/print", response_class=HTMLResponse)

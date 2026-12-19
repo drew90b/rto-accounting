@@ -128,7 +128,9 @@ def test_board_shows_every_responsibility_and_each_question_owner_exceptions_fir
     b = svc.board(db, user(db, "testadmin"))
     states = [svc.ORDER[x.ev.state] for x in b["rows"]]
     assert states == sorted(states)
-    assert b["unassigned"] == (6 if DEV_LINE else 3)          # five + answering suggestions (LSW-2); release: three dormant
+    finance = sum(k in svc.RESPONSIBILITIES for k in ("cash_count", "weekly_money_check", "month_end_capture"))   # D-APP-70
+    assert finance in (0, 3)
+    assert b["unassigned"] == (6 if DEV_LINE else 3) + finance          # five + answering suggestions (LSW-2); release: three dormant
     if not DEV_LINE:                                                               # dormant ones are not shown at all
         assert "Collections follow-up" not in page and "Advertisement verification" not in page
     assert 'id="board-review_questions-unowned"' not in page                       # every open question has an owner

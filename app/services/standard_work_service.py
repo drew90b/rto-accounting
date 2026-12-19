@@ -108,6 +108,10 @@ def _due(r: Responsibility, when: datetime, due_time: str) -> datetime:
     d = when.date()
     if r.frequency == "weekly" and r.due_weekday is not None:
         d = d - timedelta(days=d.weekday()) + timedelta(days=r.due_weekday)
+    elif r.frequency == "monthly":
+        w = _month_end_window(d)                   # due on the last workday (WD0) of the month being captured
+        if w is not None:
+            d = w[0]
     return datetime(d.year, d.month, d.day, h, m)
 
 
@@ -419,6 +423,144 @@ def _feedback(db: Session, person: Optional[User], now: datetime, lead: bool) ->
     return ev
 
 
+
+# --- January finance routines (D-APP-67/70): three responsibilities read records the app already keeps --------------------
+# No new tables. The cash count and the statements stay outside the app (paper and bank files); what the app holds is the
+# Monthly Review source record that says they exist and which dates they cover, and the Frazer exports themselves.
+
+BOOKS_START = date(2027, 1, 1)               # the 1 January 2027 opening position (D-APP-67)
+FIRST_WEEKLY_CHECK = date(2027, 1, 11)       # the first weekly money check covers 1-10 Jan (JANUARY_READINESS.md section 6)
+MONTH_END_AFTER = "15:00"                    # provisional: exports confirmed from this local time on WD0 count as "after closing"
+CASH_COUNT_KEPT = "Count sheet (paper), filed by the counter"
+
+
+def _coverage(db: Session, key: str) -> list:
+    from app.models.monthly_review import ReviewSourceRecord
+    return [(r.coverage_start, r.coverage_end) for r in db.query(ReviewSourceRecord).filter(
+            ReviewSourceRecord.source_key == key, ReviewSourceRecord.status == "received",
+            ReviewSourceRecord.coverage_start.isnot(None), ReviewSourceRecord.coverage_end.isnot(None))]
+
+
+def _covered(ints: list, d: date) -> bool:
+    return any(s <= d <= e for s, e in ints)
+
+
+def _cash_count(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    ev = Evaluation("cash_count", "")
+    today = now.date()
+    if today < BOOKS_START or not _workday(today):
+        return ev
+    done = _covered(_coverage(db, "cash_count"), today)
+    ev.items.append(Item(f"Count for {today:%a %b %-d} done and filed", "/standard-work/cash_count", done,
+                         "recorded" if done else "not recorded yet: count, sign, file the sheet, then press Count done"))
+    missed = []
+    d = today - timedelta(days=1)
+    ints = _coverage(db, "cash_count")
+    while d >= max(BOOKS_START, today - timedelta(days=14)):
+        if _workday(d) and not _covered(ints, d):
+            missed.append(d)
+        d -= timedelta(days=1)
+    if missed:
+        ev.blockers.append((f"No count recorded for {', '.join(f'{x:%b %-d}' for x in sorted(missed))}. Say why on the count sheet; "
+                            "it shows as a gap in the Monthly Review, never as counted.", "/standard-work/cash_count"))
+    ev.outcome = "Count differences are worked out in the weekly money check (bank deposits against Frazer cash receipts)."
+    return ev
+
+
+def record_cash_count(db: Session, who: User, now: Optional[datetime] = None):
+    """One tap (D-APP-64): today's count is done and the signed sheet filed. Writes the Monthly Review source record (insert-only)
+    covering today and any closed days since the last workday, never a skipped workday: a missed count stays a gap."""
+    from app.services import monthly_review_service as mr
+    now = now or local_now()
+    today = now.date()
+    a = assignment(db, "cash_count")
+    if not (who.is_admin or (a is not None and who.id in (a.person_user_id, a.backup_user_id))):
+        raise StandardWorkError("Only the person assigned to the cash count, their backup or an administrator can record it.")
+    if not _workday(today):
+        raise StandardWorkError(f"{today:%A} is not an operating day: there is no count to record.")
+    if _covered(_coverage(db, "cash_count"), today):
+        raise StandardWorkError("Today's count is already recorded.")
+    from app.services.business_calendar import prev_workday
+    start = max(prev_workday(today) + timedelta(days=1), today.replace(day=1))
+    return mr.add_attestation(db, who, today.replace(day=1), source_key="cash_count", status="received",
+                              coverage_start=start.isoformat(), coverage_end=today.isoformat(), where_kept=CASH_COUNT_KEPT,
+                              note=f"Recorded from standard work by {who.display_name}.")
+
+
+def _money_check(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    ev = Evaluation("weekly_money_check", "")
+    if _no_admin(ev, person, "The weekly money check"):
+        return ev
+    today = now.date()
+    if today < FIRST_WEEKLY_CHECK:
+        ev.note = f"The first weekly money check is due Mon {FIRST_WEEKLY_CHECK:%b %-d} (it covers {BOOKS_START:%b %-d} onwards)."
+        return ev
+    monday = today - timedelta(days=today.weekday())
+    end = monday - timedelta(days=1)
+    start = monday - timedelta(days=7)
+    if start < BOOKS_START + timedelta(days=7):      # the first check also covers the opening days (1-10 Jan)
+        start = BOOKS_START
+    ints = _coverage(db, "bank_statement")
+    gaps = [start + timedelta(days=i) for i in range((end - start).days + 1) if not _covered(ints, start + timedelta(days=i))]
+    ev.items.append(Item(f"Bank and card files recorded for {start:%b %-d} to {end:%b %-d}", "/finance/review/", not gaps,
+                         "recorded in the Monthly Review" if not gaps else
+                         f"not recorded: {len(gaps)} day{'s' if len(gaps) != 1 else ''} without a statement record"))
+    ev.outcome = "Lines that did not match by rule are decided in the match record; the Monthly Review shows coverage for the month."
+    return ev
+
+
+def _month_end_window(today: date):
+    """The WD0 whose capture is being checked today, and the local window that counts as after closing, or None."""
+    from app.services import business_calendar as bc
+    this = bc.wd0_for_month(today.replace(day=1))
+    prev_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    prev = bc.wd0_for_month(prev_month)
+    if today >= this:
+        wd0 = this
+    elif today <= bc.next_workday(prev):
+        wd0 = prev
+    else:
+        return None
+    h, m = (int(x) for x in MONTH_END_AFTER.split(":"))
+    nxt = bc.next_workday(wd0)
+    return wd0, datetime(wd0.year, wd0.month, wd0.day, h, m), datetime(nxt.year, nxt.month, nxt.day)
+
+
+def _month_end(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    from app.models.frazer_helper import FrazerHelperRun
+    from app.models.frazer_intake import FrazerUpload
+    from app.services import frazer_helper_service as fh
+    ev = Evaluation("month_end_capture", "")
+    today = now.date()
+    w = _month_end_window(today)
+    if w is None:
+        return ev
+    wd0, frm, to = w
+    late = today > wd0
+    to_utc = lambda dt: dt.replace(tzinfo=CHICAGO).astimezone(UTC).replace(tzinfo=None)
+    lo, hi = to_utc(frm), to_utc(to)
+    runs = db.query(FrazerHelperRun).filter(FrazerHelperRun.status.in_(("complete", "partial"))).order_by(FrazerHelperRun.id.desc()).limit(60).all()
+    for t in fh.EXPORT_TYPES:
+        label = FRAZER_LABELS.get(t, t)
+        got = (db.query(FrazerUpload).filter(FrazerUpload.export_type == t, FrazerUpload.status == "parsed",
+                                             FrazerUpload.uploaded_at >= lo, FrazerUpload.uploaded_at < hi).first() is not None)
+        if not got:
+            for r in runs:
+                res = (r.results_json or {}).get(t) or {}
+                if res.get("outcome") in ("stored", "duplicate", "carried") and res.get("file_written_at"):
+                    if lo <= datetime.fromisoformat(res["file_written_at"]) < hi:
+                        got = True
+                        break
+        ev.items.append(Item(f"{label} export after closing on {wd0:%a %b %-d}", "/standard-work/month_end_capture", got,
+                             "received after closing" if got else f"none received between {frm:%-I:%M %p} {wd0:%b %-d} and the next workday",
+                             late=late and not got))
+    counted = _covered(_coverage(db, "cash_count"), wd0)
+    ev.items.append(Item(f"Cash count for {wd0:%b %-d} recorded", "/standard-work/cash_count", counted,
+                         "recorded" if counted else "no count recorded for the last workday", late=late and not counted))
+    ev.outcome = ("The lot walk, unpaid bills, deals, floor-plan file and count sheet are on paper: they are checked by their "
+                  "verifiers on the next workday (the year-end packet, sheet F).")
+    return ev
+
 _ALL = (
     Responsibility(
         "collections_followup", "Collections follow-up", "Collector", "daily", "17:00", None,
@@ -503,6 +645,42 @@ _ALL = (
         "Approval is agreement only. To make a responsibility official, change it on Standard work and assign it.\n"
         "Never decide your own suggestion: another administrator does.",
         _feedback, admin_only=True),
+    Responsibility(
+        "cash_count", "End-of-day cash count", "General manager", "daily", "17:30", None,
+        "Today's drawer and every other place cash is kept are counted by two people, the sheet is signed and filed, and the count is "
+        "recorded here with one tap. A missed day stays a gap; it is never recorded later as counted.",
+        "Differences between counts, Frazer cash receipts and bank deposits, worked out in the weekly money check.",
+        "/standard-work/cash_count",
+        "After the last customer, count the drawer and every other place cash is kept. A second person counts again.\n"
+        "Write each total on the count sheet, list checks and slips not yet deposited, and both sign.\n"
+        "Bag the deposit and keep the slip with the sheet.\n"
+        "File the sheet, then press Count done on this page.\n"
+        "If the totals do not agree, write both numbers and why on the sheet. Never change a number to make it agree.",
+        _cash_count, requires=("app.models.monthly_review", "app.services.monthly_review_service")),
+    Responsibility(
+        "weekly_money_check", "Weekly money check", "Administrator", "weekly", "12:00", 0,
+        "Every bank and card account's files for last week are downloaded and recorded in the Monthly Review (coverage dates), and "
+        "the lines that did not match by rule are decided.",
+        "How much of the month is covered by statement records. Reported apart from the work done.",
+        "/finance/review/",
+        "Download last week's CSV files for every bank and card account into the month's evidence folder.\n"
+        "Record them in the Monthly Review: Bank statements, received, the first and last date covered, and where they are kept.\n"
+        "Claude prepares the match. Decide only the lines that did not match by rule; tag owner money once.\n"
+        "If an account cannot be downloaded, tell the person named below the same day.",
+        _money_check, admin_only=True, requires=("app.models.monthly_review",)),
+    Responsibility(
+        "month_end_capture", "Month-end capture", "General manager", "monthly", "17:30", None,
+        "On the last workday of the month, after the last customer: the three Frazer exports arrive after closing and the cash count is "
+        "recorded. The paper sheets (lot walk, unpaid bills, deals, floor plan) are filed for their verifiers.",
+        "Whether the month's starting numbers can be proven. Reported apart from the work done.",
+        "/standard-work/month_end_capture",
+        "Use the printed month-end packet. Each step names who does it, a backup and a verifier.\n"
+        "Mid-afternoon: walk the lot and shop with the pre-filled list; list repossessions, deals in progress and unpaid bills.\n"
+        "Before closing: the floor-plan portal balances and the checks not yet cleared (Drew).\n"
+        "After the last customer: the cash count (two people), then Update RTO Records. Wait for DONE.\n"
+        "Next workday: file every sheet and photo; each verifier checks their line.\n"
+        "Never create an Opening Snapshot as practice: the app allows only one.",
+        _month_end, requires=("app.models.monthly_review", "app.services.frazer_helper_service")),
 )
 # A responsibility whose source module is not in this release (the independent LSW release from production, D-APP-62/63)
 # is dormant: not listed, not evaluated, not assignable. It appears once its module ships.

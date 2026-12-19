@@ -216,3 +216,35 @@ when a **different** administrator approves it; until then everyone sees the ver
 are never reused. A revision waiting 2 or more operating days becomes an item of the other administrators' management
 standard work ("Answer employees' suggestions"). Migration `lsw03` adds the approval columns; revisions saved before it
 stay in force, recorded as approved by their author when saved.
+
+## 16. Historical preservation and test safety (D-APP-65, 2026-12-19)
+
+- **XR-01: the history of a measure's definition (Astra-Lean X-matrix readiness, accepted by Drew).** Every time an administrator switches the performing definition, a row is appended to `performing_definition_activations` in the same transaction. The row holds the previous and chosen definition, who chose it, the server time, the effective time and an optional decision reference. The definition row keeps only the current pointer.
+  - Re-choosing the definition already in use records nothing, so a retry never counts twice.
+  - Migration `xr01` starts the history with one "known_from" row for the definition in use when it runs. Nothing earlier is guessed.
+  - `performing_service.governing(db, when)` answers which rule was in force at a past date. It returns unknown before the first recorded activation. `performance().governed` classifies each list under the rule in force then, beside the restated trend.
+  - Nothing is asked of anyone: no field, tap or report is added.
+- **The test suite refuses production and the preview** (permanent). `tests/db_guard.py` runs before the application is imported, and again after the application has read its settings. The suite exits with an explanation (exit 4) when either of these holds:
+  - a database setting names a protected database (`rto_accounting*`, `rto_live*`, prod, preview), or points at the production port 5432;
+  - storage points into production or preview storage, or the preview's own settings are loaded in the shell.
+
+  Tests that read the real clock and need an operating day use the `open_every_day` fixture. On a weekend (found on Saturday 19 Dec) they otherwise see a closed day.
+
+## 17. January finance routines in the pilot (D-APP-67, D-APP-70, 2026-12-19)
+
+Drew added three finance responsibilities to the pilot on 2026-12-19. They are catalog entries only. They read records the app already keeps: the Monthly Review source records and the Frazer exports. **No new table and no amounts are entered.**
+
+- **End-of-day cash count** (`cash_count`, daily 5:30 PM, general manager; backup proposed: collections).
+  - The count stays on paper: two people count and sign, and the sheet is filed.
+  - One tap, **Count done and sheet filed**, records a Monthly Review "Cash counts" source record. It covers today and any closed days since the previous workday. Only the assigned person, their backup or an administrator can press it.
+  - **A missed workday is never covered later.** It stays a gap on the board and in the Monthly Review.
+  - Nothing is due before 1 Jan 2027.
+- **Weekly money check** (`weekly_money_check`, Monday 12:00 PM, administrator).
+  - Done when "Bank statements" source records cover every day of the previous week.
+  - The first check is Mon 11 Jan 2027 and covers 1–10 Jan.
+  - The match itself is prepared outside the app (J2) until the finance release.
+- **Month-end capture** (`month_end_capture`, monthly, due 5:30 PM on WD0, general manager).
+  - Done when all three Frazer exports were confirmed after closing on WD0 (from 3:00 PM, provisional, until the next workday) and the WD0 cash count is recorded.
+  - If missing, it is late on the next workday. After that it is a recorded miss, not a permanent overdue.
+  - The 31 Dec 2026 capture is checked on Mon 4 Jan 2027. That count was on paper before the release. An administrator records it in the Monthly Review (December, Cash counts, covering 31 Dec), and the item then shows done.
+  - The paper sheets (lot walk, unpaid bills, deals, floor plan) are checked by their verifiers, not by the app.

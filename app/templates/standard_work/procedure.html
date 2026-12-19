@@ -12,6 +12,9 @@
   <p class="form-hint">The app checks this from the records the work creates. There is nothing to tick.</p>
   <p class="form-hint">{% if a %}Does it: <strong>{{ a.person.display_name }}</strong>{% if a.backup %} · backup {{ a.backup.display_name }}{% endif %} · if it can't be done, tell {{ a.escalate_to.display_name if a.escalate_to else 'an administrator' }}{% else %}Not assigned yet.{% endif %}</p>
 </div>
+{% if r.key == 'cash_count' %}<div class="card" id="count-done"><form method="post" action="/standard-work/cash_count/done" class="shop-form">
+  <button type="submit" class="btn btn-primary">Count done and sheet filed</button>
+  <p class="form-hint">Press once, after both people have signed and the sheet is filed. No amounts are entered here.</p></form></div>{% endif %}
 <div class="card" id="steps">
   <h2 class="card-title">How to do it (version {{ p.version }})</h2>
   <ol class="sw-steps">{% for s in p.steps %}<li>{{ s }}</li>{% endfor %}</ol>
