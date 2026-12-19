@@ -32,12 +32,38 @@ def assign_count(admin_client, db, person, backup):
     assert r.status_code == 303
 
 
-def export(db, kind, uploaded_utc):
-    up = FrazerUpload(export_type=kind, parser_version="t", original_filename=f"{kind}.csv", stored_path="/dev/null", size_bytes=1,
-                      sha256="z" * 64, status="parsed", row_count=1, uploaded_by_user_id=db.query(User).first().id,
-                      uploaded_at=uploaded_utc)
+def export(db, kind, uploaded_utc, cutoff="Unknown", export_date=None):
+    n = db.query(FrazerUpload).count() + 1
+    up = FrazerUpload(upload_id=f"FU-T{n:03d}", export_type=kind, parser_version="t", original_filename=f"{kind}.csv",
+                      stored_path="/dev/null", size_bytes=1, sha256=f"{n:064d}", status="parsed", row_count=1,
+                      uploaded_by_user_id=db.query(User).first().id, uploaded_at=uploaded_utc, actual_cutoff=cutoff,
+                      declared_export_date=export_date)
     db.add(up)
     db.flush()
+    return up
+
+
+def helper_run(db, files_written_utc: dict, outcome="stored"):
+    """A completed Update RTO Records run whose files Frazer wrote at the given UTC times (one per export type)."""
+    from app.models.frazer_helper import FrazerHelperRun, FrazerHelperToken
+    tok = db.query(FrazerHelperToken).first()
+    if tok is None:
+        uid = db.query(User).first().id
+        tok = FrazerHelperToken(label="t", token_hash="h" * 64, token_prefix="h", user_id=uid, created_by_user_id=uid,
+                                created_at=datetime(2027, 1, 1))
+        db.add(tok)
+        db.flush()
+    n = db.query(FrazerHelperRun).count() + 1
+    r = FrazerHelperRun(run_id=f"FR-T{n:03d}", token_id=tok.id, status="complete", started_at=datetime(2027, 1, 1),
+                        lease_expires_at=datetime(2027, 1, 1), business_date="2027-01-29",
+                        results_json={k: {"outcome": outcome, "file_written_at": v.isoformat(timespec="seconds")}
+                                      for k, v in files_written_utc.items()})
+    db.add(r)
+    db.flush()
+    return r
+
+
+KINDS = ("vehicles", "customer_balances", "payments")
 
 
 # --- cash_count -----------------------------------------------------------------------------------------------------------
@@ -115,13 +141,62 @@ def test_month_end_capture_needs_exports_after_closing_and_the_count_on_wd0(admi
     assert svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 20)).state == "nothing_due"
     ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 12))
     assert ev.state == "in_progress" and ev.due_at == datetime(2027, 1, 29, 17, 30) and len(ev.items) == 4
-    for kind in ("vehicles", "customer_balances", "payments"):
-        export(db, kind, datetime(2027, 1, 29, 16, 0))        # 10:00 local: before closing, does not count
-    assert not any(i.done for i in svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19)).items[:3])
-    for kind in ("vehicles", "customer_balances", "payments"):
-        export(db, kind, datetime(2027, 1, 29, 23, 40))       # 17:40 local
+    for kind in KINDS:                                         # stated cutoff 17:40 Central on WD0
+        export(db, kind, datetime(2027, 1, 29, 23, 45), cutoff="2027-01-29 17:40")
     svc.record_cash_count(db, admin, at(2027, 1, 29, 17, 35))
     assert svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19)).state == "done"
+
+
+def test_cq007_arrival_after_closing_is_not_proof_of_a_fresh_export(admin_client, db):
+    """Codex CQ-007: exports dated and cut off the day before, received after closing, must not clear the capture."""
+    admin = user(db, "testadmin")
+    for kind in KINDS:
+        export(db, kind, datetime(2027, 1, 29, 22, 15), cutoff="2027-01-28 10:00", export_date=date(2027, 1, 28))
+    svc.record_cash_count(db, admin, at(2027, 1, 29, 17, 32))
+    ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 18))
+    assert ev.state != "done" and [i.done for i in ev.items] == [False, False, False, True]
+    assert all("outside the closing window" in i.evidence for i in ev.items[:3])
+
+
+@pytest.mark.parametrize("stale", KINDS)
+def test_cq007_each_stale_type_alone_keeps_the_capture_open(admin_client, db, stale):
+    admin = user(db, "testadmin")
+    for kind in KINDS:
+        export(db, kind, datetime(2027, 1, 29, 23, 50), cutoff="2027-01-29 10:00" if kind == stale else "2027-01-29 17:45")
+    svc.record_cash_count(db, admin, at(2027, 1, 29, 17, 32))
+    ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19))
+    assert ev.state != "done"
+    assert [i.done for i in ev.items[:3]] == [k != stale for k in KINDS]
+
+
+def test_cq007_unknown_cutoff_is_kept_for_review_and_a_later_note_can_confirm_it(admin_client, db):
+    from app.models.frazer_intake import FrazerUploadNote
+    admin = user(db, "testadmin")
+    up = export(db, "vehicles", datetime(2027, 1, 29, 23, 50))                     # cutoff Unknown
+    ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19))
+    assert not ev.items[0].done and "cut off is unknown" in ev.items[0].evidence
+    db.add(FrazerUploadNote(upload_id=up.id, note="checked on the office PC", actual_cutoff="2027-01-29 17:41",
+                            created_by_user_id=admin.id, created_at=datetime(2027, 1, 30, 0, 5)))
+    db.flush()
+    db.expire_all()
+    assert svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19)).items[0].done
+
+
+def test_cq007_window_boundary(admin_client, db):
+    admin = user(db, "testadmin")
+    export(db, "vehicles", datetime(2027, 1, 29, 23, 0), cutoff="2027-01-29 14:59")           # one minute before
+    export(db, "customer_balances", datetime(2027, 1, 29, 23, 0), cutoff="2027-01-29 15:00")  # at the boundary
+    export(db, "payments", datetime(2027, 2, 1, 15, 0), cutoff="2027-02-01 09:00")            # next workday: too late
+    items = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19)).items
+    assert [i.done for i in items[:3]] == [False, True, False]
+
+
+def test_cq007_helper_file_written_after_closing_confirms_even_as_a_duplicate(admin_client, db):
+    admin = user(db, "testadmin")
+    helper_run(db, {k: datetime(2027, 1, 29, 23, 40) for k in KINDS}, outcome="duplicate")   # 17:40 Central
+    helper_run(db, {"payments": datetime(2027, 1, 29, 16, 0)})                                # 10:00: ignored
+    items = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 19)).items
+    assert [i.done for i in items[:3]] == [True, True, True] and "Frazer wrote the file" in items[0].evidence
 
 
 def test_month_end_capture_late_on_the_next_workday_then_a_recorded_miss(admin_client, db):
@@ -133,8 +208,8 @@ def test_month_end_capture_late_on_the_next_workday_then_a_recorded_miss(admin_c
 
 def test_year_end_capture_is_checked_on_monday_4_january(admin_client, db):
     admin = user(db, "testadmin")
-    for kind in ("vehicles", "customer_balances", "payments"):
-        export(db, kind, datetime(2027, 1, 1, 0, 30))         # 18:30 local on Thu 31 Dec
+    for kind in KINDS:
+        export(db, kind, datetime(2027, 1, 1, 0, 30), cutoff="2026-12-31 18:20")   # 18:20 local on Thu 31 Dec
     ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 4, 8))
     assert [i.done for i in ev.items] == [True, True, True, False]            # the count was on paper only: no record
     assert "Dec 31" in ev.items[3].label

@@ -526,6 +526,44 @@ def _month_end_window(today: date):
     return wd0, datetime(wd0.year, wd0.month, wd0.day, h, m), datetime(nxt.year, nxt.month, nxt.day)
 
 
+def _parse_cutoff(text: str) -> Optional[datetime]:
+    """A stated Frazer cutoff such as '2027-01-29 17:40' or '2027-01-29T17:40' (Central). Anything else is Unknown."""
+    t = (text or "").strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(t[:19] if fmt.endswith("%S") else t[:16], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _export_after_closing(db: Session, runs: list, t: str, lo: datetime, hi: datetime, frm: datetime, wd0: date) -> tuple:
+    """CQ-007: when an export was EXTRACTED, not when it arrived. Confirmed only by (a) a helper run whose file for this type
+    was written by Frazer inside the closing window (stored, or an identical duplicate), or (b) an upload whose stated cutoff
+    lies inside the window. Arrival inside the window with an unknown or earlier cutoff is kept open for review."""
+    from app.models.frazer_intake import FrazerUpload
+    for r in runs:
+        res = (r.results_json or {}).get(t) or {}
+        if res.get("outcome") in ("stored", "duplicate", "carried") and res.get("file_written_at"):
+            if lo <= datetime.fromisoformat(res["file_written_at"]) < hi:
+                return True, f"Frazer wrote the file after closing (helper run {r.run_id})"
+    ups = (db.query(FrazerUpload).filter(FrazerUpload.export_type == t, FrazerUpload.status == "parsed",
+                                         FrazerUpload.uploaded_at >= lo).order_by(FrazerUpload.uploaded_at).all())
+    reasons = []
+    for up in ups:
+        stated = [n.actual_cutoff for n in getattr(up, "notes", []) if getattr(n, "actual_cutoff", None)]
+        cut = _parse_cutoff(stated[-1] if stated else up.actual_cutoff)
+        if cut is not None and frm <= cut < hi.replace(tzinfo=UTC).astimezone(CHICAGO).replace(tzinfo=None):
+            return True, f"upload {up.upload_id}: Frazer cut off at {cut:%-I:%M %p %b %-d}, after closing"
+        if cut is not None:
+            reasons.append(f"upload {up.upload_id} was cut off at {cut:%-I:%M %p %b %-d}, outside the closing window: run it again")
+        elif up.uploaded_at < hi:
+            reasons.append(f"upload {up.upload_id} arrived after closing, but when Frazer was cut off is unknown: "
+                           "record the cutoff time on Frazer Intake, or run Update RTO Records again")
+    return False, ("; ".join(reasons) if reasons else
+                   f"no export taken between {frm:%-I:%M %p} {wd0:%b %-d} and the next workday")
+
+
 def _month_end(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
     from app.models.frazer_helper import FrazerHelperRun
     from app.models.frazer_intake import FrazerUpload
@@ -539,20 +577,11 @@ def _month_end(db: Session, person: Optional[User], now: datetime, lead: bool) -
     late = today > wd0
     to_utc = lambda dt: dt.replace(tzinfo=CHICAGO).astimezone(UTC).replace(tzinfo=None)
     lo, hi = to_utc(frm), to_utc(to)
-    runs = db.query(FrazerHelperRun).filter(FrazerHelperRun.status.in_(("complete", "partial"))).order_by(FrazerHelperRun.id.desc()).limit(60).all()
+    runs = db.query(FrazerHelperRun).filter(FrazerHelperRun.status.in_(("complete", "partial"))).order_by(FrazerHelperRun.id.desc()).limit(200).all()
     for t in fh.EXPORT_TYPES:
         label = FRAZER_LABELS.get(t, t)
-        got = (db.query(FrazerUpload).filter(FrazerUpload.export_type == t, FrazerUpload.status == "parsed",
-                                             FrazerUpload.uploaded_at >= lo, FrazerUpload.uploaded_at < hi).first() is not None)
-        if not got:
-            for r in runs:
-                res = (r.results_json or {}).get(t) or {}
-                if res.get("outcome") in ("stored", "duplicate", "carried") and res.get("file_written_at"):
-                    if lo <= datetime.fromisoformat(res["file_written_at"]) < hi:
-                        got = True
-                        break
-        ev.items.append(Item(f"{label} export after closing on {wd0:%a %b %-d}", "/standard-work/month_end_capture", got,
-                             "received after closing" if got else f"none received between {frm:%-I:%M %p} {wd0:%b %-d} and the next workday",
+        got, why = _export_after_closing(db, runs, t, lo, hi, frm, wd0)
+        ev.items.append(Item(f"{label} export after closing on {wd0:%a %b %-d}", "/standard-work/month_end_capture", got, why,
                              late=late and not got))
     counted = _covered(_coverage(db, "cash_count"), wd0)
     ev.items.append(Item(f"Cash count for {wd0:%b %-d} recorded", "/standard-work/cash_count", counted,

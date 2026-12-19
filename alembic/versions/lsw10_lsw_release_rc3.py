@@ -9,8 +9,8 @@ import) and lsw03 (two-person procedure approval), after its merge lswm1. Produc
 (mp01 -> lsw00), so this one revision creates exactly what lsw02 and lsw03 create, each object only if missing. lsw02 and
 lsw03 are guarded the same way, and the merge revision lswm2 (development line only) joins the branches whichever ran first.
 Nothing existing changes except the three-column approval record added to standard_work_procedures (existing procedures are
-recorded as approved by their author, as lsw03 does). Downgrade refuses while any of these tables holds rows or a revision is
-pending or rejected. tests/test_lsw_release.py compares the resulting schemas.
+recorded as approved by their author, as lsw03 does). Downgrade refuses while any of these tables holds rows or any procedure
+carries review evidence other than the legacy author backfill (CQ-008). tests/test_lsw_release.py compares the resulting schemas.
 """
 
 from alembic import op
@@ -128,9 +128,11 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     held = sum(conn.execute(sa.text(f"select count(*) from {t}")).scalar() for t in TABLES)
-    held += conn.execute(sa.text("select count(*) from standard_work_procedures where approved_at is null or rejected_at is not null")).scalar()
+    held += conn.execute(sa.text("select count(*) from standard_work_procedures where approved_at is null or rejected_at is not null "
+        "or approved_by_user_id is distinct from author_user_id or approved_at is distinct from created_at "
+        "or review_note is distinct from :n"), {"n": NOTE}).scalar()   # CQ-008: any real review evidence
     if held:
-        raise RuntimeError("LSW-3/4 records exist; restore a backup instead of downgrading.")
+        raise RuntimeError("LSW-3/4 records or procedure review evidence exist; restore a backup instead of downgrading.")
     with op.batch_alter_table("standard_work_procedures") as b:
         for c in ("review_note", "rejected_by_user_id", "rejected_at", "approved_by_user_id", "approved_at"):
             b.drop_column(c)
