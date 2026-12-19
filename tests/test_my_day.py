@@ -128,7 +128,7 @@ def test_board_shows_every_responsibility_and_each_question_owner_exceptions_fir
     assert 'method="post"' not in page.split('id="board-tiles"', 1)[1]            # read-only: no forms on the board
 
 
-def test_questions_without_an_owner_are_an_exception_on_the_board(admin_client, db):
+def test_questions_without_an_owner_are_an_exception_on_the_board(admin_client, db, open_every_day):
     from app.models.monthly_review import ReviewIssue
     admin = user(db, "testadmin")
     i = assign_issue(admin_client, db, admin, due_date="2026-11-05")

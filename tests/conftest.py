@@ -30,6 +30,13 @@ Data visibility within a test:
 
 import os
 
+# Permanent (D-APP-65): never run against production or the real-data preview. Checked before anything is imported.
+from tests import db_guard
+db_guard.check(os.environ)
+# Without a database setting the app falls back to the production database name; tests never need it,
+# so point it at an empty in-memory database before any settings file or app module can supply another.
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+
 # Must be set before the app is imported: app.main refuses to start without a secret.
 os.environ.setdefault("SESSION_SECRET", "test-secret-test-secret-test-secret-0123456789")
 os.environ.setdefault("ALLOWED_ORIGINS", "http://testserver")
@@ -43,6 +50,10 @@ from fastapi.testclient import TestClient
 from app.database import Base, get_db
 from app.main import app as fastapi_app
 import app.models  # noqa: registers all models with Base
+
+# Second check (D-APP-65): the app may have loaded a settings file on import; check what it actually resolved.
+import app.config as _cfg
+db_guard.check({**os.environ, "DATABASE_URL": _cfg.DATABASE_URL, "STORAGE_DIR": str(_cfg.STORAGE_DIR)})
 
 
 # ---------------------------------------------------------------------------
@@ -220,3 +231,13 @@ def _receipt_storage(tmp_path, monkeypatch):
     monkeypatch.setattr(opening_snapshot_service, "STORAGE_DIR", str(tmp_path / "receipts"))
     import app.services.my_actions_service as my_actions_service
     monkeypatch.setattr(my_actions_service, "STORAGE_DIR", str(tmp_path / "receipts"))
+
+
+@pytest.fixture
+def open_every_day(monkeypatch):
+    """For tests that use the real clock: today counts as a workday even on a weekend or holiday.
+
+    Found 2026-12-19 (a Saturday): a My Day test read today's date and failed because today was not a workday.
+    """
+    from app.services import standard_work_service
+    monkeypatch.setattr(standard_work_service, "_workday", lambda d: True)
