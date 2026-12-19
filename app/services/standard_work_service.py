@@ -729,8 +729,20 @@ def accepted_by(db: Session, a: Optional[StandardWorkAssignment], who: Optional[
     if who.id not in (a.person_user_id, a.backup_user_id) and not (r and r.per_owner):
         return False                             # per-owner work (questions): each owner accepts their own part
     from app.services import lsw_service as ls
-    r = ls.my_response(db, a, who)
-    return r is not None and r.response == "accepted"
+    # D-APP-64: an acceptance carries forward to later versions that change nothing the person committed to (same role for
+    # them, same due time, still official): they are never asked to confirm again what the system already knows.
+    role = "person" if who.id == a.person_user_id else "backup" if who.id == a.backup_user_id else "part"
+    for v in assignment_history(db, a.responsibility_key):
+        if v.id > a.id:
+            continue
+        same = (not v.provisional and v.due_time == a.due_time and
+                (role == "part" or (v.person_user_id if role == "person" else v.backup_user_id) == who.id))
+        if not same:
+            return False
+        resp = ls.my_response(db, v, who)
+        if resp is not None:
+            return resp.response == "accepted"
+    return False
 
 
 def pilot_state(db: Session, a: Optional[StandardWorkAssignment], who: Optional[User], ev: Evaluation) -> str:
@@ -817,7 +829,25 @@ def pilot_review(db: Session, pv: "PilotView", today: date, viewer: User) -> dic
     revisions = [x for x in db.query(StandardWorkProcedure).all() if in_window(x.created_at) and x.version > 1]
     b = board(db, viewer, local_now())
     rv = wd.review(db, today)
+    # D-APP-64 net benefit: what the system asked people to enter by hand vs what it recognized from the records itself
+    from app.models.lsw import LswAbsence, LswWorkdayItem
+    from app.models.standard_work import StandardWorkAssignment as _A
+    manual = {
+        "suggestions and revisions": sum(1 for e in db.query(LswProposalEvent).filter(LswProposalEvent.action.in_(ls.AUTHOR_ACTIONS)).all()
+                                         if in_window(e.created_at)),
+        "unplanned work entries": len(unplanned),
+        "assignment answers": len(responses),
+        "days-away entries": sum(1 for x in db.query(LswAbsence).all() if in_window(x.created_at)),
+        "workday answers": sum(1 for x in db.query(LswWorkdayItem).all() if in_window(x.created_at)),
+    }
+    ops = max(1, sum(1 for i in range((end - p.first_day).days + 1)
+                     if ls.operating_day(p.first_day + timedelta(days=i))))
+    from app.services import user_service as us
+    people = max(1, us.people(db).count())
+    auto_done = sum(len([i for i in x.ev.items if i.done]) for x in b["rows"])
     return {
+        "manual": manual, "manual_total": sum(manual.values()), "manual_per_person_day": round(sum(manual.values()) / ops / people, 2),
+        "auto_done_today": auto_done, "open_items": b["open_items"], "operating_days": ops,
         "suggestions": len(submitted), "decided": len(decided), "decisions": len(events),
         "late_now": sum(1 for v in vs if v.late), "unplanned_h": round(sum(u.minutes for u in unplanned) / 60, 1),
         "unplanned_by_cat": sorted(((ls.UNPLANNED_CATEGORIES.get(k, k), round(m / 60, 1)) for k, m in by_cat.items()), key=lambda x: -x[1]),

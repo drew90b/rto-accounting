@@ -284,7 +284,7 @@ def _revision_fields(form: dict) -> dict:
 
 
 def submit(db: Session, user: User, form: dict) -> LswProposal:
-    kind = (form.get("kind") or "").strip()
+    kind = (form.get("kind") or "").strip() or "idea"           # D-APP-64: only the few words are required
     if kind not in KINDS:
         raise LswError("Choose what kind of suggestion this is.")
     key = _key(form.get("responsibility_key"))
@@ -405,7 +405,7 @@ def log_unplanned(db: Session, user: User, form: dict, today: date) -> LswUnplan
     minutes = _int(form.get("minutes"), 1, 720, "Minutes")
     if minutes is None:
         raise LswError("Say roughly how many minutes it took.")
-    cat = (form.get("category") or "").strip()
+    cat = (form.get("category") or "").strip() or "other"       # D-APP-64: optional; "Other" unless the person says
     if cat not in UNPLANNED_CATEGORIES:
         raise LswError("Choose a category.")
     raw = (form.get("worked_on") or "").strip()

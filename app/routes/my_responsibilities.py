@@ -60,7 +60,8 @@ def my_assignments(db: Session, user: User) -> list:
         if a is None or (user.id not in (a.person_user_id, a.backup_user_id) and not part):
             continue
         out.append({"r": r, "a": a, "role": "part" if part else "owner" if a.person_user_id == user.id else "backup",
-                    "response": ls.my_response(db, a, user), "warnings": sw.warnings(a)})
+                    "response": ls.my_response(db, a, user), "warnings": sw.warnings(a),
+                    "accepted": sw.accepted_by(db, a, user)})
     return out
 
 

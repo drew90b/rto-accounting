@@ -284,3 +284,36 @@ def test_accepted_work_overdue_or_blocked_escalates_to_the_named_person(admin_cl
     assert d["escalated"] and "Testemployee" in d["escalated"][0].source
     row = [x for x in svc.board(db, admin, MON)["rows"] if x.r.key == "frazer_exports"][0]
     assert row.escalated_to == "Testadmin"
+
+
+# --- D-APP-64 simplicity ---------------------------------------------------------------------------------------------
+
+def test_fewer_mandatory_fields_and_no_reconfirming_what_the_system_knows(admin_client, employee_client, db):
+    admin, emp = user(db, "testadmin"), user(db, "testemployee")
+    w = ls.log_unplanned(db, emp, {"what": "Jump-started a car", "minutes": "15"}, svc.local_now().date())
+    assert w.category == "other"                                                        # kind of work is optional
+    p = ls.submit(db, emp, {"title": "Check the lot first"})
+    assert p.kind == "idea"                                                             # only the few words are required
+    svc.assign(db, admin, "frazer_exports", emp.id, admin.id, admin.id, "09:00")
+    ls.respond(db, emp, "frazer_exports", "accepted")
+    db.commit()
+    a1 = svc.assignment(db, "frazer_exports")
+    svc.assign(db, admin, "frazer_exports", emp.id, None, admin.id, "09:00", reason="backup changed")
+    db.commit()
+    assert svc.accepted_by(db, svc.assignment(db, "frazer_exports"), emp)              # nothing emp committed to changed
+    svc.assign(db, admin, "frazer_exports", emp.id, None, admin.id, "08:00", reason="earlier")
+    db.commit()
+    assert not svc.accepted_by(db, svc.assignment(db, "frazer_exports"), emp)          # a new due time is asked again
+    assert a1.id < svc.assignment(db, "frazer_exports").id
+    employee_client.post(f"{WD}later")
+    page = employee_client.get("/my-day/").text
+    assert page.count('name="minutes"') == 5 and 'type="number"' not in page.split('id="unplanned"')[1]   # tap, don't type
+
+
+def test_the_pilot_review_measures_administrative_load(admin_client, employee_client, db):
+    today = svc.local_now().date()
+    admin_client.post("/standard-work/pilot", data={"first_day": today.isoformat(), "weeks": "2"})
+    employee_client.post("/my-responsibilities/unplanned", data={"what": "Walk-in customer", "minutes": "15", "back": "/my-day/"})
+    rv = svc.pilot_review(db, svc.current_pilot(db, today), today, user(db, "testadmin"))
+    assert rv["manual"]["unplanned work entries"] == 1 and rv["manual_total"] == 1 and rv["manual_per_person_day"] > 0
+    assert "Administrative load" in admin_client.get("/standard-work/pilot").text

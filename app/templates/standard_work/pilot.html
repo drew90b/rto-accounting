@@ -10,6 +10,7 @@
 {% if rv %}<section class="card" id="pilot-review"><h2 class="card-title">What the pilot shows about the system{% if pv.status != 'upcoming' %} so far{% endif %}</h2>
 <div class="pilot-strip">{% for k, n in rv.pilot_counts.items() %}<span class="badge pilot-{{ k }}">{{ {'unassigned': 'Unassigned', 'proposed': 'Proposed', 'accepted': 'Accepted', 'blocked': 'Blocked', 'overdue': 'Overdue', 'verified': 'Completed and verified'}[k] }}: {{ n }}</span>{% endfor %}<span class="badge pilot-exception">Business exceptions: {{ rv.exceptions }}</span></div>
 <table class="wd-table"><tbody>
+<tr><th>Administrative load (D-APP-64)</th><td>{{ rv.manual_total }} entries made by hand in {{ rv.operating_days }} operating day(s), about {{ rv.manual_per_person_day }} per person per day{% for k, n in rv.manual.items() if n %}<br><span class="form-hint">{{ k }}: {{ n }}</span>{% endfor %}<br><span class="form-hint">Recognized from the records with no entry: {{ rv.auto_done_today }} item(s) done today; {{ rv.open_items }} open. Ticks asked of anyone: 0.</span></td></tr>
 <tr><th>Suggestions made in the window</th><td>{{ rv.suggestions }} ({{ rv.decided }} decided; {{ rv.decisions }} decisions in all; {{ rv.late_now }} late now)</td></tr>
 <tr><th>Assignments accepted / concerns raised</th><td>{{ rv.accepted }} / {{ rv.concerns }}</td></tr>
 <tr><th>Procedures improved</th><td>{{ rv.procedure_revisions }} new version(s)</td></tr>
