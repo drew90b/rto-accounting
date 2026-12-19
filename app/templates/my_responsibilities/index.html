@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}My Responsibilities{% endblock %}
+{% import "my_responsibilities/_forms.html" as f %}
+{% block content %}
+<div class="mr-page lsw-page">
+<div class="page-header"><div><h1 class="page-title">My Responsibilities</h1>
+  <div class="form-hint">What is assigned to you, your suggestions and management's answers, unplanned work, days away.</div></div></div>
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<p class="lsw-jump"><a href="#suggest" class="btn btn-secondary btn-sm">Suggest</a> <a href="#unplanned" class="btn btn-secondary btn-sm">Log unplanned work</a> <a href="#away" class="btn btn-secondary btn-sm">Days away</a> <a href="/purchases/new" class="btn btn-secondary btn-sm">New purchase</a></p>
+
+<section id="assigned"><h2 class="card-title">Assigned to me</h2>
+{% for x in assignments %}{% set r = x.r %}{% set a = x.a %}
+<div class="card lsw-card" id="a-{{ r.key }}">
+  <div class="sw-head"><strong>{{ r.title }}</strong>
+    {% if a.provisional %}<span class="badge badge-purple">Proposed by management</span>{% else %}<span class="badge badge-blue">Official</span>{% endif %}
+    <span class="badge badge-gray">{{ 'You do it' if x.role == 'owner' else 'You are the backup for ' ~ a.person.display_name }}</span></div>
+  <div class="form-hint">{{ frequencies[r.frequency] }} · due {{ a.due_time }} Central on workdays{% if x.role == 'owner' and a.backup %} · backup {{ a.backup.display_name }}{% endif %} · if it can't be done, tell {{ a.escalate_to.display_name if a.escalate_to else 'an administrator' }}</div>
+  <p class="form-hint"><strong>Done when:</strong> {{ r.completion }}</p>
+  {% if a.provisional %}<p class="form-hint">This is a proposal, not yet your official assignment. Say whether it looks right, or what concerns you: management sees your answer.</p>{% endif %}
+  {% if x.response %}<p class="form-hint">Your answer: <strong>{{ ('Agreed' if a.provisional else 'Accepted') if x.response.response == 'accepted' else 'Concerns raised' }}</strong> on {{ x.response.created_at.strftime('%b %-d') }}{% if x.response.proposal_pk %} · <a href="/my-responsibilities/s/{{ x.response.proposal_pk }}">see the suggestion</a>{% endif %}</p>{% endif %}
+  {% if not x.response or x.response.response != 'accepted' %}
+  <form method="post" action="/my-responsibilities/respond/{{ r.key }}" style="display:inline"><input type="hidden" name="response" value="accepted"><button class="btn btn-primary btn-sm" type="submit">{{ 'Looks right' if a.provisional else 'I accept this assignment' }}</button></form>{% endif %}
+  <details class="shop-more"><summary>I have concerns</summary>
+    <form method="post" action="/my-responsibilities/respond/{{ r.key }}" class="shop-form"><input type="hidden" name="response" value="concerns">
+      <div class="form-group"><label for="c-{{ r.key }}">What concerns you? (timing, workload, access, training…)</label><textarea id="c-{{ r.key }}" name="note" required minlength="10" maxlength="4000"></textarea></div>
+      <button class="btn btn-secondary" type="submit">Send to management</button></form></details>
+  <div class="sw-foot"><a href="/standard-work/{{ r.key }}">How to do it</a> · <a href="/my-responsibilities/?kind=change&key={{ r.key }}#suggest">Suggest a change</a></div>
+</div>
+{% else %}<div class="card"><p>Nothing is assigned to you yet.</p><p class="form-hint">Tell management what you do regularly, and what is missing from your schedule, so it can be planned: use <a href="#suggest">Suggest</a>.</p></div>{% endfor %}
+{% if owned_questions %}<p class="form-hint">You also own {{ owned_questions }} open Monthly Review question{{ 's' if owned_questions != 1 }}: <a href="/my-actions/">My actions</a>.</p>{% endif %}
+</section>
+
+<section id="suggestions"><h2 class="card-title">My suggestions</h2>
+{% if mine %}<ul class="day-list">{% for v in mine %}<li class="lsw-{{ v.status }}"><a class="day-item" href="/my-responsibilities/s/{{ v.p.id }}"><span class="day-label">{{ v.p.proposal_id }}: {{ v.current.title }}</span>
+  <span class="form-hint">{{ kinds[v.p.kind] }} · <strong>{{ status[v.status] }}</strong>{% if v.awaiting_management %} · {{ v.waiting_days }} workday{{ 's' if v.waiting_days != 1 }}{% if v.late %} (late){% endif %}{% endif %}{% if v.last_answer and v.last_answer.note %} · “{{ v.last_answer.note[:90] }}{{ '…' if v.last_answer.note|length > 90 }}”{% endif %}</span></a></li>{% endfor %}</ul>
+{% else %}<p class="form-hint">None yet.</p>{% endif %}
+</section>
+
+<section id="suggest" class="card"><h2 class="card-title">Suggest</h2>
+  <p class="form-hint">Help design your own standard work: a new responsibility, a change, timing, how long it really takes, what it depends on, what you need, work that could be dropped or automated, unplanned work that keeps coming back, something missing from your schedule, or support you need. Management answers within 2 workdays.</p>
+  <form method="post" action="/my-responsibilities/suggest" class="shop-form">{{ f.suggestion_fields(kinds, R, None, pre_kind, pre_key) }}
+    <button type="submit" class="btn btn-primary">Send to management</button></form>
+</section>
+
+<section id="unplanned" class="card"><h2 class="card-title">Unplanned work</h2>
+  <p class="form-hint">Work no responsibility planned for. It shows management where time really goes. It is not scored.</p>
+  {{ f.unplanned_form(cats, R, today) }}
+  {% if week %}<h3 class="form-hint" style="margin-top:12px;">Your last 7 days: {{ week_sum.minutes }} minutes in {{ week_sum.entries }} entr{{ 'ies' if week_sum.entries != 1 else 'y' }}</h3>
+  <ul class="sw-items">{% for w in week %}<li>{{ w.worked_on.strftime('%a %b %-d') }} · {{ w.minutes }} min · {{ cats[w.category] }} · {{ w.what }}{% if w.recurring %} <span class="badge badge-orange">keeps happening</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+</section>
+
+<section id="away" class="card"><h2 class="card-title">Days away</h2>
+  <p class="form-hint">While you are away, your backup covers your standard work, and it shows on their My Day.</p>
+  {% if absences %}<ul class="sw-items">{% for a in absences %}<li>{{ a.first_day.strftime('%a %b %-d') }}{% if a.last_day != a.first_day %} to {{ a.last_day.strftime('%a %b %-d') }}{% endif %}{% if a.note %} · {{ a.note }}{% endif %}
+    <form method="post" action="/my-responsibilities/absence/{{ a.id }}/cancel" style="display:inline"><button class="btn btn-secondary btn-sm" type="submit">Cancel</button></form></li>{% endfor %}</ul>{% endif %}
+  <form method="post" action="/my-responsibilities/absence" class="shop-form">
+    <div class="form-group"><label for="ab-first">First day</label><input id="ab-first" type="date" name="first_day" required min="{{ today.isoformat() }}"></div>
+    <div class="form-group"><label for="ab-last">Last day</label><input id="ab-last" type="date" name="last_day" min="{{ today.isoformat() }}"></div>
+    <div class="form-group"><label for="ab-note">Note (optional)</label><input id="ab-note" name="note" maxlength="300"></div>
+    <button type="submit" class="btn btn-secondary">Record</button></form>
+</section>
+</div>
+{% endblock %}

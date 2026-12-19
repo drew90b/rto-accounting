@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ p.proposal_id }}{% endblock %}
+{% import "my_responsibilities/_forms.html" as f %}
+{% block content %}{% set c = v.current %}{% set mine = p.author_user_id == user.id %}
+<div class="mr-page lsw-page">
+<div class="page-header"><div><h1 class="page-title">{{ p.proposal_id }}: {{ c.title }}</h1>
+  <div class="form-hint">{{ kinds[p.kind] }}{% if p.responsibility_key and R.get(p.responsibility_key) %} · {{ R[p.responsibility_key].title }}{% endif %} · from {{ p.author.display_name }} on {{ p.created_at.strftime('%b %-d') }}</div></div></div>
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<div class="card lsw-card lsw-{{ v.status }}" id="status"><div class="sw-head"><span class="badge {{ 'badge-green' if v.status == 'approved' else 'badge-red' if v.status == 'rejected' else 'badge-purple' if v.status == 'awaiting_author' else 'badge-gray' if v.status in ('withdrawn', 'deferred') else 'badge-yellow' }}">{{ status[v.status] }}</span>
+  {% if v.awaiting_management %}<span class="form-hint">waiting {{ v.waiting_days }} workday{{ 's' if v.waiting_days != 1 }}{% if v.late %}: <strong>late</strong> (answer within 2){% endif %}</span>{% endif %}</div>
+  {% if v.status == 'approved' %}<p class="form-hint">{{ meaning }}</p>{% endif %}
+  {% if c.detail %}<p style="white-space:pre-wrap">{{ c.detail }}</p>{% endif %}
+  <dl class="lsw-facts">{% if c.frequency %}<dt>How often</dt><dd>{{ c.frequency }}</dd>{% endif %}{% if c.timing %}<dt>When</dt><dd>{{ c.timing }}</dd>{% endif %}{% if c.est_minutes %}<dt>About</dt><dd>{{ c.est_minutes }} minutes each time</dd>{% endif %}{% if c.dependencies %}<dt>Depends on</dt><dd>{{ c.dependencies }}</dd>{% endif %}{% if c.resources %}<dt>Needs</dt><dd>{{ c.resources }}</dd>{% endif %}</dl>
+</div>
+
+<section id="history"><h2 class="card-title">History</h2>
+<ul class="day-list">{% for e in p.events|reverse %}<li><div class="day-item"><span class="day-label">{{ labels[e.action] }} · {{ e.actor.display_name }}</span>
+  <span class="form-hint">{{ e.created_at.strftime('%b %-d, %Y') }}{% if e.defer_until %} · comes back {{ e.defer_until.strftime('%b %-d') }}{% endif %}</span>{% if e.note %}<span style="white-space:pre-wrap">{{ e.note }}</span>{% endif %}</div></li>{% endfor %}</ul>
+{% if p.revisions|length > 1 %}<details class="card"><summary><strong>Earlier versions ({{ p.revisions|length - 1 }})</strong></summary>{% for r in p.revisions[:-1]|reverse %}<p class="form-hint">Version {{ r.rev }}, {{ r.created_at.strftime('%b %-d') }}: <strong>{{ r.title }}</strong>{% if r.detail %}: {{ r.detail }}{% endif %}{% if r.frequency %} · {{ r.frequency }}{% endif %}{% if r.timing %} · {{ r.timing }}{% endif %}{% if r.est_minutes %} · {{ r.est_minutes }} min{% endif %}</p>{% endfor %}</details>{% endif %}
+</section>
+
+{% if mine and v.status not in closed %}
+{% if v.status == 'awaiting_author' %}<section class="card" id="clarify"><h2 class="card-title">Answer management's question</h2>
+  <p>{{ v.last_answer.note }}</p>
+  <form method="post" action="/my-responsibilities/s/{{ p.id }}/clarify" class="shop-form"><div class="form-group"><label for="cl">Your answer</label><textarea id="cl" name="note" required maxlength="4000"></textarea></div><button class="btn btn-primary" type="submit">Send</button></form></section>{% endif %}
+<details class="card" id="revise"><summary><strong>Change it</strong> · the earlier version stays in the history</summary>
+  <form method="post" action="/my-responsibilities/s/{{ p.id }}/revise" class="shop-form">{{ f.suggestion_fields(kinds, R, c, with_kind=False) }}
+    <div class="form-group"><label for="rv-reason">What changed (optional)</label><input id="rv-reason" name="reason" maxlength="1000"></div>
+    <button class="btn btn-secondary" type="submit">Save the new version</button></form></details>
+<details class="card"><summary><strong>Withdraw</strong></summary><form method="post" action="/my-responsibilities/s/{{ p.id }}/withdraw" class="shop-form"><input name="note" maxlength="1000" placeholder="Why (optional)"><button class="btn btn-secondary" type="submit">Withdraw it</button></form></details>
+{% endif %}
+
+{% if manage and v.status not in closed %}<section class="card" id="answer"><h2 class="card-title">Management's answer</h2>
+  {% if mine %}<p class="form-hint">This is your own suggestion: another administrator decides it. You can still acknowledge it.</p>{% endif %}
+  <form method="post" action="/standard-work/feedback/{{ p.id }}/act" class="shop-form">
+    <div class="form-group"><label for="act">Answer</label><select id="act" name="action" required><option value="">Choose</option>
+      {% if not mine %}<option value="approved">Approve</option><option value="rejected">Not approve (say why)</option><option value="deferred">Defer (reason and date)</option><option value="clarification_requested">Ask a question</option>{% endif %}
+      <option value="acknowledged">Acknowledge only (does not stop the clock)</option></select></div>
+    <div class="form-group"><label for="act-note">What the person will read</label><textarea id="act-note" name="note" maxlength="4000"></textarea></div>
+    <div class="form-group"><label for="act-until">If deferred: the date it comes back</label><input id="act-until" type="date" name="defer_until" min="{{ today.isoformat() }}"></div>
+    <p class="form-hint">{{ meaning }}</p>
+    <button class="btn btn-primary" type="submit">Record the answer</button></form></section>{% endif %}
+<p class="form-hint"><a href="{{ '/standard-work/feedback/' if manage else '/my-responsibilities/#suggestions' }}">Back to {{ 'Suggestions' if manage else 'My Responsibilities' }}</a></p>
+</div>
+{% endblock %}

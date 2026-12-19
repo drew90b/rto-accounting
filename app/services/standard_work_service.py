@@ -1,0 +1,813 @@
+"""
+Standard work, slice SW-1 (D-APP-51; architecture in docs/standard_work.md).
+
+Rules enforced:
+  - Responsibilities are this module's registry. Each names its role, frequency, default due time, completion and outcome
+    criteria, the page where the work is done, and an evidence rule that reads the records the work already creates.
+  - Evidence before checkboxes: a responsibility is done when its records say so (an attempt or plan today, an in-date
+    next action, a verification or removal). Nobody ticks anything the app already knows.
+  - Activity and outcome are reported separately. An outcome (promises kept on Frazer's next list, cars reaching
+    Frontline ready, ready cars without an ad) is never credited to a person's activity.
+  - A stale source or a missing assignment is a stated condition, never "done".
+  - Permissions are inherited: collections follow-up is evaluated only for people with collections access.
+  - Assignments and procedures are insert-only; the newest row is current and earlier rows are history. Changing either
+    needs an administrator and a reason (procedure) or is recorded with who and when (assignment).
+  - LSW-2 (D-APP-61): an assignment can be provisional: management's proposal, labelled "Proposed" everywhere and not yet
+    official. A proposal may name someone without an account or without the access the work needs; it is recorded with
+    warnings instead of being refused, so management sees the gap. An official assignment keeps every check.
+  - Workdays come from the business calendar (weekends and holidays). On a day that is not a workday nothing is due and
+    nothing becomes overdue by the clock; purchase review and suggestion response count workdays only.
+  - Absences: while the person is away, their backup covers the responsibility (it appears on the backup's My Day). If
+    both are away, the board says so.
+  - Monthly Review questions (Drew, D-APP-61 item 8): a note alone never completes a question. A question due today or
+    earlier is done for the day when it is resolved, or when its next-action date was moved forward today together with
+    a note saying what was done (documented progress), or when an administrator other than the owner moved the date
+    (an approved deferral). A question whose date is in the future needs nothing today.
+
+Caller must db.commit().
+"""
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Callable, Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.orm import Session
+
+from app.models.standard_work import StandardWorkAssignment, StandardWorkProcedure
+from app.models.user import User
+
+CHICAGO, UTC = ZoneInfo("America/Chicago"), ZoneInfo("UTC")
+FREQUENCIES = {"daily": "Daily", "weekly": "Weekly", "monthly": "Monthly", "event": "When it happens"}
+STATES = {"not_assigned": "Not assigned", "nothing_due": "Nothing due", "done": "Done", "in_progress": "In progress",
+          "overdue": "Overdue", "no_access": "No access", "off_day": "Not a workday"}
+
+
+class StandardWorkError(ValueError):
+    pass
+
+
+@dataclass
+class Item:
+    label: str
+    url: str
+    done: bool
+    evidence: str = ""            # what record establishes it (or why it is not done)
+    late: bool = False            # the item's own date has already passed (shown as overdue on My Day even before the card's due time)
+
+
+@dataclass
+class Evaluation:
+    key: str
+    state: str
+    items: list = field(default_factory=list)          # [Item]
+    blockers: list = field(default_factory=list)       # [(text, url)]
+    outcome: str = ""                                    # separate from activity; never credited to the person
+    due_at: Optional[datetime] = None                    # local (America/Chicago), naive
+    note: str = ""
+
+    @property
+    def done_count(self) -> int:
+        return sum(1 for i in self.items if i.done)
+
+    @property
+    def open_items(self) -> list:
+        return [i for i in self.items if not i.done]
+
+
+@dataclass(frozen=True)
+class Responsibility:
+    key: str
+    title: str
+    role: str
+    frequency: str
+    due_time: str                 # default HH:MM local
+    due_weekday: Optional[int]    # weekly: 0 = Monday
+    completion: str
+    outcome: str
+    url: str
+    procedure: str                # built-in version 1, one step per line
+    evaluate: Callable
+    per_owner: bool = False       # work owned item by item (each person sees the items they own); no single assignee needed
+    admin_only: bool = False      # the source page is administrator-only, so the person doing it must be an administrator
+    requires: tuple = ()          # modules the rule reads; absent (an earlier release) = the responsibility is dormant
+
+
+# --- helpers ------------------------------------------------------------------------------------------------------------
+
+def local_now() -> datetime:
+    return datetime.now(CHICAGO).replace(tzinfo=None)
+
+
+def _local_date(dt: Optional[datetime]) -> Optional[date]:
+    """A stored UTC timestamp as a Central date."""
+    return dt.replace(tzinfo=UTC).astimezone(CHICAGO).date() if dt else None
+
+
+def _due(r: Responsibility, when: datetime, due_time: str) -> datetime:
+    h, m = (int(x) for x in due_time.split(":"))
+    d = when.date()
+    if r.frequency == "weekly" and r.due_weekday is not None:
+        d = d - timedelta(days=d.weekday()) + timedelta(days=r.due_weekday)
+    return datetime(d.year, d.month, d.day, h, m)
+
+
+def _available(module: str) -> bool:
+    import importlib.util
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def _can_collect(u: Optional[User]) -> bool:
+    """Collections access; False in a release without the collections module."""
+    if u is None or not _available("app.services.collections_service"):
+        return False
+    from app.services import collections_service as cs
+    return cs.can_collect(u)
+
+
+def _workday(d: date) -> bool:
+    from app.services import business_calendar as bc
+    return bc.is_workday(d)
+
+
+def _workdays_since(start: date, end: date) -> int:
+    from app.services.lsw_service import workdays_between
+    return workdays_between(start, end)
+
+
+def _state(ev: Evaluation, now: datetime) -> str:
+    if not ev.items:
+        return "nothing_due"
+    if all(i.done for i in ev.items):
+        return "done"
+    if any(i.late and not i.done for i in ev.items):          # an item's own date has passed: overdue whatever the time of day
+        return "overdue"
+    return "overdue" if ev.due_at and now > ev.due_at else "in_progress"
+
+
+# --- evidence rules -----------------------------------------------------------------------------------------------------
+
+def _collections(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    from app.models.collections import CollectionAttempt
+    from app.services import collections_service as cs
+    ev = Evaluation("collections_followup", "")
+    if person is None or not cs.can_collect(person):
+        ev.state = "no_access"
+        ev.note = "Collections follow-up needs a person with collections access."
+        return ev
+    today = now.date()
+    q = cs.queue(db, today)
+    if q.latest is None:
+        ev.blockers.append(("No Frazer customer-balance list has been uploaded.", "/finance/frazer/"))
+        return ev
+    url = lambda a: f"/collections/account?stock={a.key.stock}&sale_date={a.key.sale_date}"
+    mine = [a for a in q.overdue if a.plan and a.plan.owner_user_id == person.id
+            and (a.reopened or a.plan.next_action_due <= today)]
+    keys = {(a.key.stock, a.key.sale_date) for a in mine}
+    worked_today = {(t.frazer_stock, t.sale_date) for t in db.query(CollectionAttempt).all()
+                    if (t.frazer_stock, t.sale_date) in keys and _local_date(t.attempted_at) == today}
+    for a in mine:
+        # a new plan today counts only when it moves the next action to a later date (rescheduled or handed off forward)
+        replanned = _local_date(a.plan.recorded_at) == today and a.plan.next_action_due > today and not a.reopened
+        tried = (a.key.stock, a.key.sale_date) in worked_today
+        why = ("attempt recorded today" if tried else "rescheduled today" if replanned
+               else "broken promise: needs a new plan" if a.reopened else f"next action due {a.plan.next_action_due}")
+        ev.items.append(Item(f"Stock {a.key.stock}: {a.plan.next_action}", url(a), tried or replanned, why))
+    if lead:
+        unowned = [a for a in q.overdue if a.plan is None]
+        if unowned:
+            ev.items.append(Item(f"{len(unowned)} past-due account{'s' if len(unowned) != 1 else ''} with no owner",
+                                 "/collections/#queue", False, "give each an owner and a next action"))
+    if q.stale:
+        ev.blockers.append((f"Frazer's customer-balance list is {q.age_days} days old; payments since then are unknown.",
+                            "/finance/frazer/"))
+    for e in q.escalations:
+        if e.ack is None and (e.key.stock, e.key.sale_date) in keys:
+            ev.blockers.append((f"Stock {e.key.stock}: escalation not yet acknowledged by a manager.", url(e)))
+    judged = [a.promise for a in q.overdue if a.promise and a.promise.attempt.user_id == person.id]
+    kept = sum(1 for p in judged if p.state == "kept")
+    broken = sum(1 for p in judged if p.state == "broken")
+    pending = sum(1 for p in judged if p.state == "pending")
+    ev.outcome = (f"Promises on Frazer's list of {q.latest.as_of}: {kept} kept, {broken} broken, {pending} not yet judged."
+                  if judged else f"No promise of yours is judged on Frazer's list of {q.latest.as_of} yet.")
+    return ev
+
+
+def _shop(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    from app.models.unit_status_event import UnitStatusEvent
+    from app.services import readiness_service as rs
+    from app.services import shop_readiness_service as sr
+    ev = Evaluation("shop_readiness", "")
+    today = now.date()
+    b = sr.board(db, today)
+    url = lambda c: f"/shop/readiness/#car-{c.unit.id}"
+    for c in b["top"]:
+        a = c.action
+        if a is None:
+            ev.items.append(Item(f"{c.unit.unit_id}: give it a next action", url(c), False, "no next action"))
+            continue
+        delayed = None
+        if a.critical and c.results and c.results[-1].result in ("delayed", "awaiting"):
+            delayed = c.results[-1]
+        done = not c.overdue
+        ev.items.append(Item(f"{c.unit.unit_id}: {a.description} ({a.owner_name})", url(c), done,
+                             f"next action due {a.due_date}" + (" (overdue)" if c.overdue else "")))
+        if delayed is not None:
+            ev.blockers.append((f"{c.unit.unit_id}: critical action {'delayed' if delayed.result == 'delayed' else 'awaiting confirmation'}"
+                                f": {delayed.note}", url(c)))
+        for p in c.parts:
+            when = f"expected {p.expected}" if p.expected else "no arrival date recorded"
+            ev.blockers.append((f"{c.unit.unit_id}: {p.outstanding} × {p.description} outstanding, {when}", url(c)))
+    free = b["limit"] - len(b["top"])
+    if free > 0 and b["choices"]:
+        ev.items.append(Item(f"Fill {free} free Top 5 place{'s' if free != 1 else ''} ({len(b['choices'])} cars in progress)",
+                             "/shop/readiness/", False, "cars in progress are waiting off the list"))
+    for r in rs.open_requests(db):
+        ev.blockers.append((f"{r.unit.unit_id} waiting for readiness approval since {_local_date(r.requested_at)}",
+                            "/shop/readiness/"))
+    week = today - timedelta(days=7)
+    ready = sum(1 for e in db.query(UnitStatusEvent).filter(UnitStatusEvent.to_status == "frontline_ready")
+                if e.from_status != e.to_status and _local_date(e.changed_at) and _local_date(e.changed_at) > week)
+    ev.outcome = f"{ready} car{'s' if ready != 1 else ''} reached Frontline ready in the last 7 days."
+    return ev
+
+
+def _ads(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    from app.services import listing_service as ls
+    ev = Evaluation("ad_verification", "")
+    b = ls.board(db)              # the listings page's own calendar (it dates checks by the server's UTC date)
+    for v in b["remove_now"]:
+        l = v.listing
+        ev.items.append(Item(f"Take down {l.unit.unit_id} on {ls.channel_label(l)}: the car is {l.unit.status.value.replace('_', ' ')}",
+                             f"/shop/listings/#listing-{l.id}", False, "must come down today"))
+    for v in b["active"]:
+        l = v.listing
+        ok = v.since_verified_days is not None and v.since_verified_days <= 6
+        ev.items.append(Item(f"Check {l.unit.unit_id} on {ls.channel_label(l)}", f"/shop/listings/#listing-{l.id}", ok,
+                             "never checked" if v.since_verified_days is None else
+                             f"checked {v.since_verified_days} day{'s' if v.since_verified_days != 1 else ''} ago"))
+        if not l.url:
+            ev.blockers.append((f"{l.unit.unit_id} on {ls.channel_label(l)} has no link to check.", f"/shop/listings/#listing-{l.id}"))
+    ev.outcome = (f"{len(b['not_listed'])} Frontline ready car{'s' if len(b['not_listed']) != 1 else ''} with no ad; "
+                  f"{len(b['remove_now'])} ad{'s' if len(b['remove_now']) != 1 else ''} still up for a car that has gone.")
+    return ev
+
+
+# --- LSW-1 (D-APP-61): responsibilities checked from records production already has -------------------------------------
+
+FRAZER_LABELS = {"vehicles": "Vehicles", "customer_balances": "Customer balances", "payments": "Payments"}
+PURCHASE_REVIEW_DAYS = 2          # provisional (D-APP-61 Q4): a purchase waits at most this many days for review
+
+
+def _no_admin(ev: Evaluation, person: Optional[User], what: str) -> bool:
+    if person is None or not getattr(person, "is_admin", False):
+        ev.state = "no_access"
+        ev.note = f"{what} is done on an administrator page, so it needs an administrator."
+        return True
+    return False
+
+
+def _frazer(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    from app.services import frazer_helper_service as fh
+    ev = Evaluation("frazer_exports", "")
+    if person is None:
+        ev.state = "no_access"
+        ev.note = "Frazer exports need someone assigned."
+        return ev
+    # the work is running the helper on the office PC; only administrators can open Frazer Intake itself
+    page = "/finance/frazer/" if person.is_admin else "/standard-work/frazer_exports"
+    f = fh.freshness(db)
+    for t in fh.EXPORT_TYPES:
+        x = f[t]
+        label = FRAZER_LABELS.get(t, t.replace("_", " ").capitalize())
+        if x["confirmed_at"] is None:
+            ev.items.append(Item(f"{label}: no export received yet", page, False, "never received"))
+            continue
+        h = x["age_hours"]
+        age = f"{h:.0f} hour{'s' if round(h) != 1 else ''} ago" if h < 48 else f"{h / 24:.0f} days ago"
+        ev.items.append(Item(f"{label} export", page, not x["stale"],
+                             f"confirmed current {age}" if not x["stale"] else f"last confirmed {age}: stale after {fh.STALE_AFTER_HOURS} hours"))
+    stale = [i for i in ev.items if not i.done]
+    ev.outcome = ("Every Frazer list the app reads is current." if not stale else
+                  f"{len(stale)} of {len(ev.items)} Frazer list{'s' if len(ev.items) != 1 else ''} stale: pages built on "
+                  f"{'it' if len(stale) == 1 else 'them'} show old information until the next export.")
+    return ev
+
+
+def _purchase_review(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    from app.models.enums import ReviewStatus
+    from app.models.purchase import Purchase
+    ev = Evaluation("purchase_review", "")
+    if _no_admin(ev, person, "Purchase review"):
+        return ev
+    today = now.date()
+    pending = (db.query(Purchase).filter(Purchase.review_status == ReviewStatus.pending)
+               .order_by(Purchase.created_at, Purchase.id).all())
+    waited = {p.id: _workdays_since(_local_date(p.created_at), today) for p in pending if _local_date(p.created_at)}
+    for p in pending:
+        d = waited.get(p.id, 0)
+        if d >= PURCHASE_REVIEW_DAYS:
+            ev.items.append(Item(f"{p.purchase_id or 'Purchase'} of {p.purchase_date:%b %-d}", f"/purchases/{p.id}/edit", False,
+                                 f"waiting {d} workdays for review", late=d > PURCHASE_REVIEW_DAYS))
+    done_today = (db.query(Purchase).filter(Purchase.review_status != ReviewStatus.pending, Purchase.reviewed_at.isnot(None))
+                  .order_by(Purchase.reviewed_at.desc()).limit(500).all())
+    for p in done_today:
+        if _local_date(p.reviewed_at) == today:
+            ev.items.append(Item(f"{p.purchase_id or 'Purchase'} of {p.purchase_date:%b %-d}", f"/purchases/{p.id}/edit", True,
+                                 "reviewed today"))
+    oldest = max(((today - _local_date(p.created_at)).days for p in pending if _local_date(p.created_at)), default=None)
+    ev.outcome = (f"{len(pending)} purchase{'s' if len(pending) != 1 else ''} waiting for review"
+                  + (f"; the oldest entered {oldest} days ago." if oldest is not None else ".")) if pending else "No purchase is waiting for review."
+    return ev
+
+
+def _review_questions(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    """A note alone never completes a question (D-APP-61 item 8). See the module rules."""
+    from app.models.monthly_review import ReviewIssueEvent
+    from app.services import my_actions_service as ma
+    ev = Evaluation("review_questions", "")
+    if person is None:
+        ev.state = "no_access"
+        ev.note = "Each Monthly Review question is done by the person who owns it."
+        return ev
+    today = now.date()
+    mine = ma.my_issues(db, person)
+    ids = [i.id for i in mine]
+    todays = {}
+    if ids:
+        for e in db.query(ReviewIssueEvent).filter(ReviewIssueEvent.issue_pk.in_(ids)).order_by(ReviewIssueEvent.id):
+            if _local_date(e.created_at) == today:
+                todays.setdefault(e.issue_pk, []).append(e)
+    url = lambda i: f"/my-actions/{i.issue_id}"
+    for i in mine:
+        evs = todays.get(i.id, [])
+        noted = any(e.user_id == person.id and (e.body or "").strip() for e in evs)
+        moved = [e for e in evs if e.event_type == "due_date" and i.due_date and i.due_date > today]
+        if i.status == "resolved":
+            if any(e.event_type == "status" for e in evs):
+                ev.items.append(Item(f"{i.issue_id}: {i.title}", url(i), True, "resolved today"))
+            continue
+        if moved and any(e.user and e.user.is_admin and e.user_id != person.id for e in moved):
+            ev.items.append(Item(f"{i.issue_id}: {i.title}", url(i), True,
+                                 f"deferred to {i.due_date:%b %-d} by an administrator"))
+            continue
+        if moved and noted:
+            ev.items.append(Item(f"{i.issue_id}: {i.title}", url(i), True,
+                                 f"progress noted; next action {i.due_date:%b %-d}"))
+            continue
+        if moved:
+            ev.items.append(Item(f"{i.issue_id}: {i.title}", url(i), False,
+                                 f"date moved to {i.due_date:%b %-d} without a note: say what was done"))
+            continue
+        if i.due_date is None or i.due_date > today:
+            continue                                   # a valid next-action date: nothing needed today
+        late = (today - i.due_date).days
+        why = "due today" if late == 0 else f"due {late} day{'s' if late != 1 else ''} ago"
+        if noted:
+            why += "; note added today: resolve it or set the next date"
+        ev.items.append(Item(f"{i.issue_id}: {i.title}", url(i), False, why, late=late > 0))
+    waiting = sum(1 for i in mine if i.status == "waiting")
+    if waiting:
+        ev.blockers.append((f"{waiting} question{'s' if waiting != 1 else ''} marked waiting on someone else.", "/my-actions/"))
+    still = sum(1 for i in mine if i.status != "resolved")
+    ev.outcome = f"{still} question{'s' if still != 1 else ''} of yours still open." if still else "None of your questions is open."
+    return ev
+
+
+def _feedback(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
+    """Management standard work (D-APP-61 item 7): answer employees' suggestions with a decision or a question."""
+    from app.services import lsw_service as ls
+    ev = Evaluation("feedback_response", "")
+    if _no_admin(ev, person, "Answering suggestions"):
+        return ev
+    today = now.date()
+    vs = ls.inbox(db, today)
+    for v in vs:
+        if v.awaiting_management and v.p.author_user_id != person.id and v.waiting_days >= ls.RESPONSE_DAYS:
+            ev.items.append(Item(f"{v.p.proposal_id}: {v.current.title} ({v.p.author.display_name})",
+                                 f"/standard-work/feedback/{v.p.id}", False,
+                                 f"waiting {v.waiting_days} workday{'s' if v.waiting_days != 1 else ''}"
+                                 + (" (acknowledged, no decision)" if v.status == "acknowledged" else ""), late=v.late))
+    for e in ls.decided_on(db, person, today):
+        ev.items.append(Item(f"{e.proposal.proposal_id}: {e.proposal.revisions[-1].title}", f"/standard-work/feedback/{e.proposal.id}",
+                             True, f"{ls.ACTION_LABEL[e.action].lower()} today"))
+    waiting = [v for v in vs if v.awaiting_management]
+    support = [v for v in waiting if v.p.kind == "support"]
+    if support:
+        ev.blockers.append((f"{len(support)} request{'s' if len(support) != 1 else ''} for support from management waiting.",
+                            "/standard-work/feedback/"))
+    oldest = max((v.waiting_days for v in waiting), default=0)
+    ev.outcome = (f"{len(waiting)} suggestion{'s' if len(waiting) != 1 else ''} waiting for an answer; the oldest "
+                  f"{oldest} workday{'s' if oldest != 1 else ''}." if waiting else "No suggestion is waiting for an answer.")
+    return ev
+
+
+_ALL = (
+    Responsibility(
+        "collections_followup", "Collections follow-up", "Collector", "daily", "17:00", None,
+        "Every past-due account you own whose next action is due today or earlier has an attempt or a new plan recorded today.",
+        "Promises judged on Frazer's next list (kept or broken). Reported apart from the work done.",
+        "/collections/",
+        "Open Collections. The red bar at the top lists unresolved escalations: open each one first.\n"
+        "Check the source date. If Frazer's list is older than 7 days, ask the office to run the Frazer export before promising anything.\n"
+        "Work your accounts in the order shown (broken promises, then not paying, then overdue next actions).\n"
+        "For each, make the contact and record the attempt: how, what happened, and any promise with amount and date.\n"
+        "If the next step changes, record a new plan with the next action and its due date.\n"
+        "If you are out, hand the account off to another collector from the account page; the due date and escalation stay.\n"
+        "Never record a payment as made: only Frazer's next list shows it.",
+        _collections, requires=("app.services.collections_service", "app.models.collections")),
+    Responsibility(
+        "shop_readiness", "Vehicle preparation and shop readiness", "Shop lead", "daily", "10:00", None,
+        "Every Top 5 car has an owned next action that is not past due, and free Top 5 places are filled.",
+        "Cars reaching Frontline ready (status history). Reported apart from the work done.",
+        "/shop/readiness/",
+        "Open Shop Readiness at the start of the day.\n"
+        "Fill any free Top 5 place with the car that should finish next.\n"
+        "Each Top 5 car needs a next action with an owner and a due date. Give one to any car without.\n"
+        "For an overdue action: finish it, hand it off to whoever can, or record why it is delayed. Do not leave it overdue.\n"
+        "Critical actions close only with what was checked (for example, the supplier confirmed shipping). If you cannot check it, record Delayed.\n"
+        "Look at the parts listed under each car. Chase any part with no arrival date.\n"
+        "When a car is done, submit it as ready for approval. Finishing an action never makes a car Frontline ready by itself.",
+        _shop, requires=("app.services.readiness_service", "app.services.shop_readiness_service", "app.models.unit_status_event")),
+    Responsibility(
+        "ad_verification", "Advertisement verification and removal", "Sales", "weekly", "12:00", 4,
+        "Every active listing was checked in the last 7 days, and no ad is up for a car that is rented, sold or closed.",
+        "Ready cars with no ad, and ads still up for a car that has gone. Reported apart from the work done.",
+        "/shop/listings/",
+        "Open Listings.\n"
+        "Remove now comes first: take each ad down on the site, then press Mark removed with the reason. Do this the same day.\n"
+        "For each advertised car, open the ad, check that it is live and the price and terms match, then press Checked today.\n"
+        "If the terms differ, change them on the listing so the history shows the change.\n"
+        "Advertise any car under Ready, not advertised.\n"
+        "One active listing per car per channel. A second placement on the same channel needs an administrator and a reason.",
+        _ads, requires=("app.services.listing_service",)),
+    Responsibility(
+        "frazer_exports", "Frazer exports current", "Office", "daily", "09:00", None,
+        "Each Frazer list the app reads (vehicles, customer balances, payments) is confirmed current: an upload, or a helper run that checked the file.",
+        "Whether every page built on Frazer shows current information. Reported apart from the work done.",
+        "/finance/frazer/",
+        "On the office PC, run Update RTO Records (the Frazer helper) first thing in the morning.\n"
+        "If the helper reports a problem, export the list from Frazer by hand and upload it on Frazer Intake.\n"
+        "Check Frazer Intake: each list shows when it was last confirmed. Stale means older than 30 hours.\n"
+        "If Frazer is down or a list cannot be exported, tell the person named below before 9:00 AM: collections and shop pages will be showing old information.",
+        _frazer),
+    Responsibility(
+        "purchase_review", "Purchase review", "Administrator", "daily", "16:00", None,
+        f"No purchase waits more than {PURCHASE_REVIEW_DAYS} workdays for review. A review recorded today is the evidence.",
+        "How many purchases are waiting and how old the oldest is. Reported apart from the work done.",
+        "/review/",
+        "Open Review. Purchases waiting longest are first.\n"
+        "For each, check the receipt, the amount, the category and the vehicle link.\n"
+        "Mark it reviewed, or send it back with what is wrong. Never change an amount without the receipt.\n"
+        "If a receipt is missing, ask the person who entered it before the end of the day.",
+        _purchase_review, admin_only=True),
+    Responsibility(
+        "review_questions", "Monthly Review questions", "Whoever owns the question", "daily", "17:00", None,
+        "Every question you own that is due today or earlier is resolved, or has its next-action date moved forward with a note "
+        "saying what was done, or was deferred by an administrator. A note alone does not complete it.",
+        "How many of your questions are still open. Reported apart from the work done.",
+        "/my-actions/",
+        "Open My actions. Questions due today or earlier are listed first.\n"
+        "Open each one. If you have the answer, resolve it with a note saying what was decided.\n"
+        "If it needs more time, write what you did and set the date of the next action in the same update.\n"
+        "If you are waiting on someone else, set the status to Waiting, say who, and set the date you will check again.\n"
+        "If you cannot answer it, say so in a note: the administrator will reassign it.",
+        _review_questions, per_owner=True),
+    Responsibility(
+        "feedback_response", "Answer employees' suggestions", "Administrator (management)", "daily", "16:00", None,
+        "Every suggestion waiting on management gets a decision or a question within 2 workdays: approve, not approve with "
+        "the reason, defer with the date it comes back, or ask for clarification. An acknowledgement alone does not count.",
+        "How many suggestions are waiting and how long the oldest has waited. Reported apart from the work done.",
+        "/standard-work/feedback/",
+        "Open Suggestions. Those waiting longest are first; requests for support come before ideas.\n"
+        "Read the suggestion and its history. If anything is unclear, ask: the question goes to the person and the clock stops.\n"
+        "Decide: approve, not approve (say why: the person sees it), or defer with a reason and the date it comes back.\n"
+        "Approval is agreement only. To make a responsibility official, change it on Standard work and assign it.\n"
+        "Never decide your own suggestion: another administrator does.",
+        _feedback, admin_only=True),
+)
+# A responsibility whose source module is not in this release (the independent LSW release from production, D-APP-62/63)
+# is dormant: not listed, not evaluated, not assignable. It appears once its module ships.
+RESPONSIBILITIES = {r.key: r for r in _ALL if all(_available(m) for m in r.requires)}
+
+
+# --- assignments and procedures -----------------------------------------------------------------------------------------
+
+def get(key: str) -> Responsibility:
+    r = RESPONSIBILITIES.get(key)
+    if r is None:
+        raise StandardWorkError("There is no such responsibility.")
+    return r
+
+
+def assignment(db: Session, key: str) -> Optional[StandardWorkAssignment]:
+    return (db.query(StandardWorkAssignment).filter(StandardWorkAssignment.responsibility_key == key)
+            .order_by(StandardWorkAssignment.id.desc()).first())
+
+
+def assignment_history(db: Session, key: str) -> list:
+    return (db.query(StandardWorkAssignment).filter(StandardWorkAssignment.responsibility_key == key)
+            .order_by(StandardWorkAssignment.id.desc()).all())
+
+
+def _user(db: Session, raw, allow_inactive: bool = False) -> Optional[User]:
+    if not str(raw or "").isdigit():
+        return None
+    u = db.get(User, int(raw))
+    if u is None or (not u.active and not allow_inactive):
+        raise StandardWorkError("Choose an active person.")
+    return u
+
+
+def warnings(a: Optional[StandardWorkAssignment]) -> list:
+    """Why an assignment could not work as it stands: shown on proposed assignments (and on any that has drifted)."""
+    from app.services import user_service as us
+    if a is None:
+        return []
+    r = RESPONSIBILITIES.get(a.responsibility_key)
+    out = []
+    for who, label in ((a.person, "does it"), (a.backup, "backup")):
+        if who is None:
+            continue
+        if not us.can_sign_in(who):
+            out.append(f"{who.display_name} ({label}) has no account that can sign in yet.")
+        elif not who.active:
+            out.append(f"{who.display_name} ({label}) has an account that is switched off.")
+        if r and r.admin_only and not who.is_admin:
+            out.append(f"{who.display_name} ({label}) is not an administrator, and this work is done on an administrator page.")
+        if a.responsibility_key == "collections_followup" and not _can_collect(who):
+            out.append(f"{who.display_name} ({label}) does not have collections access.")
+    if a.escalate_to is not None and not us.can_sign_in(a.escalate_to):
+        out.append(f"{a.escalate_to.display_name} (told when it can't be done) has no account that can sign in yet.")
+    return out
+
+
+def assign(db: Session, admin: User, key: str, person_id, backup_id, escalate_id, due_time: str,
+           reason: str = "", provisional: bool = False) -> StandardWorkAssignment:
+    """An official assignment keeps every check. A provisional one (a management proposal, D-APP-61) may name someone
+    without an account or the access the work needs: it is saved, labelled Proposed, and warnings() shows the gap."""
+    if not getattr(admin, "is_admin", False):
+        raise StandardWorkError("Only an administrator can assign standard work.")
+    r = get(key)
+    person, backup, esc = (_user(db, x, allow_inactive=provisional) for x in (person_id, backup_id, escalate_id))
+    if person is None:
+        raise StandardWorkError("Choose who does it.")
+    if backup is not None and backup.id == person.id:
+        raise StandardWorkError("The backup must be someone else.")
+    if esc is not None and esc.id == person.id:
+        raise StandardWorkError("The person to tell must be someone else.")
+    due_time = (due_time or r.due_time).strip()
+    try:
+        h, m = (int(x) for x in due_time.split(":"))
+        assert 0 <= h < 24 and 0 <= m < 60
+    except Exception:
+        raise StandardWorkError("Give the due time as HH:MM.")
+    if r.admin_only and not provisional:
+        for who, label in ((person, "The person"), (backup, "The backup")):
+            if who is not None and not who.is_admin:
+                raise StandardWorkError(f"{label} must be an administrator: {r.title.lower()} is done on an administrator page.")
+    if key == "collections_followup" and not provisional:
+        for who, label in ((person, "The person"), (backup, "The backup")):
+            if who is not None and not _can_collect(who):
+                raise StandardWorkError(f"{label} needs collections access for collections follow-up.")
+    a = StandardWorkAssignment(responsibility_key=key, person_user_id=person.id, backup_user_id=backup.id if backup else None,
+                               escalate_to_user_id=esc.id if esc else None, due_time=f"{h:02d}:{m:02d}",
+                               reason=(reason or "").strip()[:500] or None, set_by_user_id=admin.id, provisional=provisional)
+    db.add(a)
+    db.flush()
+    return a
+
+
+@dataclass
+class Procedure:
+    version: int
+    steps: list
+    video_url: Optional[str]
+    change_reason: str
+    author: str
+    created_at: Optional[datetime]
+
+
+def procedures(db: Session, key: str) -> list:
+    """Every version, newest first. Version 1 is the built-in procedure unless an administrator replaced it."""
+    r = get(key)
+    rows = (db.query(StandardWorkProcedure).filter(StandardWorkProcedure.responsibility_key == key)
+            .order_by(StandardWorkProcedure.version.desc()).all())
+    out = [Procedure(p.version, [s for s in p.body.splitlines() if s.strip()], p.video_url, p.change_reason,
+                     p.author.display_name, p.created_at) for p in rows]
+    if not any(p.version == 1 for p in out):
+        out.append(Procedure(1, r.procedure.splitlines(), None, "Built-in first version (D-APP-51 pilot)", "Development", None))
+    return out
+
+
+def revise(db: Session, admin: User, key: str, body: str, video_url: str, reason: str) -> StandardWorkProcedure:
+    if not getattr(admin, "is_admin", False):
+        raise StandardWorkError("Only an administrator can revise a procedure.")
+    get(key)
+    body, video_url, reason = (body or "").strip(), (video_url or "").strip(), (reason or "").strip()
+    if not body:
+        raise StandardWorkError("Write the steps, one per line.")
+    if not reason:
+        raise StandardWorkError("Say why the procedure is changing.")
+    if video_url and not video_url.lower().startswith(("http://", "https://")):
+        raise StandardWorkError("The video link must start with http:// or https://.")
+    version = procedures(db, key)[0].version + 1
+    p = StandardWorkProcedure(responsibility_key=key, version=version, body=body[:8000], video_url=video_url or None,
+                              change_reason=reason[:500], author_user_id=admin.id)
+    db.add(p)
+    db.flush()
+    return p
+
+
+# --- evaluation and the home screen -------------------------------------------------------------------------------------
+
+def evaluate(db: Session, key: str, person: Optional[User], now: Optional[datetime] = None, lead: bool = True) -> Evaluation:
+    r = get(key)
+    now = now or local_now()
+    a = assignment(db, key)
+    ev = r.evaluate(db, person, now, lead)
+    ev.due_at = _due(r, now, a.due_time if a else r.due_time)
+    if ev.state != "no_access":
+        ev.state = _state(ev, now)
+        if not _workday(now.date()) and r.frequency in ("daily", "weekly") and ev.state in ("overdue", "in_progress"):
+            ev.state, ev.due_at = "off_day", None
+            ev.note = f"{now:%A} is not a workday: nothing is due today. Open items wait for the next workday."
+    return ev
+
+
+@dataclass
+class Card:
+    r: Responsibility
+    a: Optional[StandardWorkAssignment]
+    ev: Evaluation
+    role: str                     # "owner" | "backup" | "covering" | "own_accounts" | "own_items" | "unassigned"
+    warnings: list = field(default_factory=list)
+
+
+def home(db: Session, user: User, now: Optional[datetime] = None) -> dict:
+    """What this person sees under "My standard work" on My actions."""
+    from app.services import lsw_service as ls
+    now = now or local_now()
+    today = now.date()
+    mine, backing, unassigned = [], [], []
+    me_away = ls.away(db, user.id, today)
+    for key, r in RESPONSIBILITIES.items():
+        a = assignment(db, key)
+        if a is not None and a.person_user_id == user.id:
+            mine.append(Card(r, a, evaluate(db, key, user, now, lead=True), "owner", warnings(a)))
+        elif a is not None and a.backup_user_id == user.id:
+            covering = ls.away(db, a.person_user_id, today) is not None and me_away is None
+            c = Card(r, a, evaluate(db, key, a.person, now, lead=True), "covering" if covering else "backup", warnings(a))
+            (mine if covering else backing).append(c)
+        elif key == "collections_followup":
+            if _can_collect(user):                   # anyone who owns due accounts sees their own follow-ups
+                ev = evaluate(db, key, user, now, lead=False)
+                if ev.items:
+                    mine.append(Card(r, a, ev, "own_accounts"))
+        elif key == "feedback_response" and a is None and user.is_admin:   # management work: every administrator until assigned
+            ev = evaluate(db, key, user, now, lead=False)
+            if ev.open_items:
+                mine.append(Card(r, a, ev, "own_items"))
+        elif r.per_owner:                            # work owned item by item: shown to whoever owns items due
+            ev = evaluate(db, key, user, now, lead=False)
+            if ev.items or ev.blockers:
+                mine.append(Card(r, a, ev, "own_items"))
+        if a is None and user.is_admin and not r.per_owner:
+            unassigned.append(r)
+    return {"mine": mine, "backing": backing, "unassigned": unassigned, "now": now, "states": STATES, "away": me_away,
+            "overdue": sum(1 for c in mine if c.ev.state == "overdue")}
+
+
+# --- LSW-1 (D-APP-61): My Day and the management exception board ------------------------------------------------------
+
+@dataclass
+class DayEntry:
+    label: str
+    url: str
+    source: str                   # the responsibility or list it comes from
+    detail: str                   # evidence, or why it is still open
+    how: str = ""                 # link to the procedure
+
+
+def day(db: Session, user: User, now: Optional[datetime] = None) -> dict:
+    """My Day: everything this person has today, in the order to do it. Built only from home() and their own lists, so it
+    shows exactly what My actions and the underlying pages would show them (permissions inherited)."""
+    from app.services import my_actions_service as ma
+    now = now or local_now()
+    today = now.date()
+    sw = home(db, user, now)
+    overdue, due, done, blocked, later = [], [], [], [], []
+    for c in sw["mine"]:
+        how = f"/standard-work/{c.r.key}"
+        for i in c.ev.items:
+            e = DayEntry(i.label, i.url, c.r.title + (f" (covering for {c.a.person.display_name})" if c.role == "covering" else ""),
+                         i.evidence, how)
+            if i.done:
+                done.append(e)
+            elif c.ev.state == "off_day":
+                e.detail = f"{i.evidence} · next workday"
+                later.append(e)
+            elif i.late or (c.ev.due_at and now > c.ev.due_at):
+                overdue.append(e)
+            elif c.ev.due_at and c.ev.due_at.date() > today:
+                later.append(e)
+            else:
+                e.detail = f"{i.evidence} · due {c.ev.due_at:%-I:%M %p}" if c.ev.due_at else i.evidence
+                due.append(e)
+        for t, u in c.ev.blockers:
+            blocked.append(DayEntry(t, u, c.r.title, "blocking", how))
+    soon = today + timedelta(days=7)
+    for i in ma.my_issues(db, user):
+        if i.status != "resolved" and i.due_date and today < i.due_date <= soon:
+            later.append(DayEntry(f"{i.issue_id}: {i.title}", f"/my-actions/{i.issue_id}", "Monthly Review questions",
+                                  f"due {i.due_date:%a %b %-d}", "/standard-work/review_questions"))
+    from app.services import vehicle_recon_service as vr
+    questions = [DayEntry(v["title"], v["url"], "Vehicle questions",
+                          "new evidence to review" if v["status"] == "review_needed" else "open") for v in vr.assigned_items(db, user)]
+    from app.services import lsw_service as ls
+    waiting = []                    # management actions this person is waiting on (D-APP-61 item 7)
+    for v in ls.mine(db, user, today):
+        if v.awaiting_management or v.status == "awaiting_author":
+            who = "you: management asked a question" if v.status == "awaiting_author" else (
+                f"management, {v.waiting_days} workday{'s' if v.waiting_days != 1 else ''}" + (" (late)" if v.late else ""))
+            waiting.append(DayEntry(f"{v.p.proposal_id}: {v.current.title}", f"/my-responsibilities/s/{v.p.id}",
+                                    ls.STATUS[v.status], f"waiting on {who}"))
+    return {"now": now, "overdue": overdue, "due": due, "done": done, "blocked": blocked, "later": later,
+            "questions": questions, "sw": sw, "waiting": waiting, "workday": _workday(today)}
+
+
+ORDER = {"overdue": 0, "in_progress": 1, "not_assigned": 2, "nothing_due": 3, "off_day": 3, "done": 4, "no_access": 5}
+
+
+@dataclass
+class BoardRow:
+    r: Responsibility
+    a: Optional[StandardWorkAssignment]
+    who: Optional[User]           # the person evaluated (None: unassigned, evaluated from the administrator's view)
+    ev: Evaluation
+    warnings: list = field(default_factory=list)
+    away: str = ""                # who is away today and who covers
+
+
+def board(db: Session, viewer: User, now: Optional[datetime] = None) -> dict:
+    """Management exception board (administrators): every responsibility evaluated against the records, assigned or not;
+    the per-owner ones once for each person who owns open items. Exceptions first. Scores nobody."""
+    from app.models.monthly_review import ReviewIssue
+    from app.services import lsw_service as ls
+    now = now or local_now()
+    today = now.date()
+    rows = []
+    for key, r in RESPONSIBILITIES.items():
+        a = assignment(db, key)
+        if r.per_owner:
+            owner_ids = sorted({i.owner_user_id for i in db.query(ReviewIssue).filter(ReviewIssue.status != "resolved",
+                                                                                     ReviewIssue.owner_user_id.isnot(None))})
+            for uid in owner_ids:
+                u = db.get(User, uid)
+                ev = evaluate(db, key, u, now, lead=False)
+                if ev.items or ev.blockers:
+                    rows.append(BoardRow(r, a, u, ev))
+            unowned = [i for i in db.query(ReviewIssue).filter(ReviewIssue.status != "resolved", ReviewIssue.owner_user_id.is_(None))]
+            if unowned:
+                past = sum(1 for i in unowned if i.due_date and i.due_date < now.date())
+                ev = Evaluation(key, "", due_at=_due(r, now, r.due_time))
+                ev.items.append(Item(f"{len(unowned)} open question{'s' if len(unowned) != 1 else ''} with no owner"
+                                     + (f" ({past} past due)" if past else ""), "/finance/review/", False,
+                                     "give each an owner and a due date", late=past > 0))
+                ev.state = _state(ev, now)
+                if not _workday(today) and ev.state in ("overdue", "in_progress"):
+                    ev.state = "off_day"
+                ev.outcome = "Nobody is working a question without an owner."
+                if a is not None:
+                    ev.note = f"{a.person.display_name} is accountable for Monthly Review: give each question an owner and a date."
+                rows.append(BoardRow(r, a, None, ev, warnings(a)))
+            continue
+        if a is not None:
+            away = ""
+            if ls.away(db, a.person_user_id, today):
+                b_away = a.backup is None or ls.away(db, a.backup_user_id, today) is not None
+                away = (f"{a.person.display_name} is away today" +
+                        ("; nobody covers: the backup is away too." if b_away and a.backup else
+                         "; there is no backup." if b_away else f"; {a.backup.display_name} covers."))
+            rows.append(BoardRow(r, a, a.person, evaluate(db, key, a.person, now), warnings(a), away))
+        else:
+            viewer_ok = _can_collect(viewer) if key == "collections_followup" else True
+            ev = evaluate(db, key, viewer if viewer_ok else None, now)
+            rows.append(BoardRow(r, None, None, ev))
+    rows.sort(key=lambda x: (ORDER.get(x.ev.state, 9), -len(x.ev.blockers), x.a is not None, x.r.title))
+    vs = ls.inbox(db, today)
+    week = ls.unplanned_summary(ls.unplanned_for(db, None, today - timedelta(days=6)))
+    return {
+        "now": now, "rows": rows, "states": STATES, "workday": _workday(today),
+        "inbox": {"waiting": sum(1 for v in vs if v.awaiting_management), "late": sum(1 for v in vs if v.late),
+                  "asked": sum(1 for v in vs if v.status == "awaiting_author"),
+                  "oldest": max((v.waiting_days for v in vs if v.awaiting_management), default=0)},
+        "unplanned": week, "away_today": ls.absences(db, None, today) and [x for x in ls.absences(db, None, today) if x.first_day <= today],
+        "proposed": sum(1 for x in rows if x.a is not None and x.a.provisional),
+        "overdue": sum(1 for x in rows if x.ev.state == "overdue"),
+        "blocked": sum(1 for x in rows if x.ev.blockers),
+        "unassigned": sum(1 for x in rows if x.a is None and not x.r.per_owner),
+        "open_items": sum(len(x.ev.open_items) for x in rows),
+    }

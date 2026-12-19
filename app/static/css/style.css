@@ -603,3 +603,57 @@ table a:hover { text-decoration: underline; }
 .vp-note { font-size: 14px; color: #374151; }
 .vp-wide { width: 100%; min-height: 44px; }
 .vp-problem { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; padding: 10px 12px; border-radius: 6px; font-size: 14px; }
+
+/* Stat tiles: a row of headline figures, each with a coloured rule on top (reusable; first used on Contracts → Week by week) */
+.stat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 4px 0 16px; }
+.stat-tile { border-top: 3px solid #d5dbe1; padding-top: 8px; min-width: 0; }
+.stat-tile-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7280; }
+.stat-tile-value { font-size: 30px; font-weight: 700; line-height: 1.15; color: #1a2332; font-variant-numeric: tabular-nums; }
+.stat-tile-note { font-size: 11px; color: #6b7280; }
+.stat-tile.is-total { border-top-color: #3b6ea5; }
+.stat-tile.is-gain { border-top-color: #16a34a; } .stat-tile.is-gain .stat-tile-value { color: #15803d; }
+.stat-tile.is-loss { border-top-color: #dc2626; } .stat-tile.is-loss .stat-tile-value { color: #b91c1c; }
+@media (max-width: 700px) { .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat-tile-value { font-size: 26px; } }
+
+/* Standard work cards (D-APP-51) */
+.sw-card { max-width: 720px; border-left: 4px solid #d5dbe1; }
+.sw-card.sw-overdue { border-left-color: #dc2626; }
+.sw-card.sw-in_progress { border-left-color: #f59e0b; }
+.sw-card.sw-done, .sw-card.sw-nothing_due { border-left-color: #16a34a; }
+.sw-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.sw-badge-overdue { background: #fee2e2; color: #991b1b; }
+.sw-badge-in_progress { background: #fef3c7; color: #92400e; }
+.sw-badge-done, .sw-badge-nothing_due { background: #dcfce7; color: #166534; }
+.sw-badge-not_assigned, .sw-badge-no_access { background: #e5e7eb; color: #374151; }
+.sw-items, .sw-blockers ul { margin: 6px 0 0 18px; }
+.sw-items li, .sw-blockers li { margin: 3px 0; }
+.sw-blockers { margin-top: 6px; color: #92400e; }
+.sw-outcome { margin-top: 6px; }
+.sw-foot { margin-top: 8px; font-size: 13px; }
+@media print { .sidebar, .mobile-header, .no-print { display: none !important; } }
+
+/* My Day (D-APP-61) */
+.day-list { list-style: none; padding: 0; margin: 4px 0 14px; max-width: 720px; display: grid; gap: 6px; }
+.day-list li { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #e5e7eb; border-left: 4px solid #d5dbe1; border-radius: 6px; padding: 8px 10px; min-width: 0; }
+.day-list.day-overdue li { border-left-color: #dc2626; }
+.day-list.day-due li { border-left-color: #3b6ea5; }
+.day-list.day-blocked li { border-left-color: #f59e0b; }
+.day-list.day-done li { border-left-color: #16a34a; }
+.day-item { display: flex; flex-direction: column; flex: 1; min-width: 0; text-decoration: none; color: inherit; }
+.day-label { font-weight: 600; overflow-wrap: anywhere; }
+.day-how { white-space: nowrap; }
+
+/* LSW-2 (D-APP-61): My Responsibilities, suggestions */
+.lsw-page section { margin-top: 14px; max-width: 760px; }
+.lsw-jump { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.lsw-card { max-width: 760px; border-left: 4px solid #8b5cf6; }
+.lsw-card .shop-form textarea, .lsw-page .shop-form textarea { font-size: 16px; padding: 10px; width: 100%; box-sizing: border-box; min-height: 72px; }
+.lsw-page .shop-form input[type=checkbox] { width: auto; }
+.lsw-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0; font-size: 14px; }
+.lsw-facts dt { font-weight: 600; color: #374151; }
+.lsw-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lsw-warn { color: #92400e; font-size: 13px; }
+.lsw-proposed { background: #ede9fe; color: #4c1d95; border: 1px solid #ddd6fe; max-width: 760px; }
+.day-list li.day-overdue { border-left-color: #dc2626; }
+.sw-card.sw-off_day { border-left-color: #9ca3af; }
+.sw-badge-off_day { background: #e5e7eb; color: #374151; }

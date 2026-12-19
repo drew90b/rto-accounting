@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Suggestions{% endblock %}
+{% block content %}
+<div class="shop-page lsw-page">
+<div class="page-header"><div><h1 class="page-title">Suggestions</h1>
+  <div class="form-hint">Employees' suggestions about their standard work, unplanned work and days away. Answer each within {{ late_days }} workdays with a decision or a question: an acknowledgement alone does not stop the clock.</div></div></div>
+{% if msg %}<div class="alert alert-success">{{ msg }}</div>{% endif %}
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<div class="stat-tiles" id="fb-tiles">
+  <div class="stat-tile {{ 'is-loss' if counts.late else '' }}"><div class="stat-tile-label">Waiting</div><div class="stat-tile-value">{{ counts.waiting }}</div><div class="stat-tile-note">{{ counts.late }} late</div></div>
+  <div class="stat-tile"><div class="stat-tile-label">Asked a question</div><div class="stat-tile-value">{{ counts.asked }}</div><div class="stat-tile-note">waiting on the person</div></div>
+  <div class="stat-tile"><div class="stat-tile-label">Deferred</div><div class="stat-tile-value">{{ counts.deferred }}</div></div>
+  <div class="stat-tile is-total"><div class="stat-tile-label">Unplanned, 7 days</div><div class="stat-tile-value">{{ (week_sum.minutes / 60)|round(1) }} h</div><div class="stat-tile-note">{{ week_sum.entries }} entries, {{ week_sum.people }} people</div></div>
+</div>
+<section id="inbox"><h2 class="card-title">{{ 'All suggestions' if show == 'all' else 'Open suggestions' }}</h2>
+{% if vs %}<ul class="day-list">{% for v in vs %}<li class="{{ 'day-overdue' if v.late else '' }}"><a class="day-item" href="/standard-work/feedback/{{ v.p.id }}"><span class="day-label">{{ v.p.proposal_id }}: {{ v.current.title }}</span>
+  <span class="form-hint">{{ v.p.author.display_name }} · {{ kinds[v.p.kind] }}{% if v.p.responsibility_key and R.get(v.p.responsibility_key) %} · {{ R[v.p.responsibility_key].title }}{% endif %} · <strong>{{ status[v.status] }}</strong>{% if v.awaiting_management %} · {{ v.waiting_days }} workday{{ 's' if v.waiting_days != 1 }}{% if v.late %} (late){% endif %}{% endif %}</span></a></li>{% endfor %}</ul>
+{% else %}<p class="form-hint">Nothing {{ 'yet' if show == 'all' else 'open' }}.</p>{% endif %}
+<p class="form-hint">{% if show == 'all' %}<a href="/standard-work/feedback/">Open only</a>{% else %}<a href="/standard-work/feedback/?show=all">All {{ all_count }}, including closed</a>{% endif %}</p>
+</section>
+<section id="unplanned" class="card"><h2 class="card-title">Unplanned work, last 7 days</h2>
+{% if week_sum.categories %}<table class="table"><thead><tr><th>Kind</th><th>Minutes</th><th>Entries</th><th>Keeps happening</th></tr></thead><tbody>
+{% for c in week_sum.categories %}<tr><td>{{ c.label }}</td><td>{{ c.minutes }}</td><td>{{ c.entries }}</td><td>{{ c.recurring }}</td></tr>{% endfor %}</tbody></table>
+<details><summary class="form-hint">Each entry</summary><ul class="sw-items">{% for w in week %}<li>{{ w.worked_on.strftime('%a %b %-d') }} · {{ w.user.display_name }} · {{ w.minutes }} min · {{ w.what }}{% if w.why %} ({{ w.why }}){% endif %}</li>{% endfor %}</ul></details>
+{% else %}<p class="form-hint">None logged.</p>{% endif %}
+</section>
+<section id="away" class="card"><h2 class="card-title">Days away</h2>
+{% if absences %}<ul class="sw-items">{% for a in absences %}<li>{{ a.user.display_name }}: {{ a.first_day.strftime('%a %b %-d') }}{% if a.last_day != a.first_day %} to {{ a.last_day.strftime('%a %b %-d') }}{% endif %}{% if a.note %} · {{ a.note }}{% endif %}</li>{% endfor %}</ul>{% else %}<p class="form-hint">Nobody is recorded as away.</p>{% endif %}
+<details class="shop-more"><summary>Record someone's days away</summary>
+<form method="post" action="/standard-work/feedback/absence" class="shop-form">
+  <div class="form-group"><label for="fa-who">Who</label><select id="fa-who" name="user_id" required><option value="">Choose</option>{% for u in people %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}</select></div>
+  <div class="form-group"><label for="fa-first">First day</label><input id="fa-first" type="date" name="first_day" required></div>
+  <div class="form-group"><label for="fa-last">Last day</label><input id="fa-last" type="date" name="last_day"></div>
+  <div class="form-group"><label for="fa-note">Note</label><input id="fa-note" name="note" maxlength="300"></div>
+  <button class="btn btn-secondary" type="submit">Record</button></form></details>
+</section>
+</div>
+{% endblock %}

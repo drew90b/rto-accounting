@@ -21,6 +21,8 @@ from app.models.vehicle_recon import VrSnapshot, VrSourceRecord, VrQuestion, VrD
 from app.models.frazer_helper import FrazerHelperToken, FrazerHelperRun, FrazerHelperLayout
 from app.models.shop import ShopLocation, ShopOrder, ShopOrderLine, ShopShipment, ShopShipmentLine, ShopReceipt
 from app.models.shop_readiness import ShopPriority, ShopAction
+from app.models.standard_work import StandardWorkAssignment, StandardWorkProcedure  # noqa: F401
+from app.models.lsw import LswAbsence, LswAssignmentResponse, LswProposal, LswProposalEvent, LswProposalRevision, LswUnplannedWork  # noqa: F401
 
 __all__ = [
     "Customer", "Vendor", "Unit", "RepairJob", "Sale",

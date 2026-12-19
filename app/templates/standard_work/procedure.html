@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ r.title }}{% endblock %}
+{% block content %}{% set p = procs[0] %}
+<div class="shop-page" style="max-width:760px;">
+<div class="page-header"><h1 class="page-title">{{ r.title }}</h1></div>
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<div class="card" id="what">
+  <div class="form-hint">{{ r.role }} · {{ frequencies[r.frequency] }} · due {{ a.due_time if a else r.due_time }}{% if r.frequency == 'weekly' %} on {{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][r.due_weekday] }}{% endif %} · <a href="{{ r.url }}">Open the page</a> · <a href="/standard-work/{{ r.key }}/print">Print</a></div>
+  <p style="margin-top:6px;"><strong>Done when:</strong> {{ r.completion }}</p>
+  <p class="form-hint"><strong>Outcome, reported separately:</strong> {{ r.outcome }}</p>
+  <p class="form-hint">The app checks this from the records the work creates. There is nothing to tick.</p>
+  <p class="form-hint">{% if a %}Does it: <strong>{{ a.person.display_name }}</strong>{% if a.backup %} · backup {{ a.backup.display_name }}{% endif %} · if it can't be done, tell {{ a.escalate_to.display_name if a.escalate_to else 'an administrator' }}{% else %}Not assigned yet.{% endif %}</p>
+</div>
+<div class="card" id="steps">
+  <h2 class="card-title">How to do it (version {{ p.version }})</h2>
+  <ol class="sw-steps">{% for s in p.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  {% if p.video_url %}<p><a href="{{ p.video_url }}" target="_blank" rel="noopener">Watch the video</a></p>{% endif %}
+  <p class="form-hint">Version {{ p.version }}{% if p.created_at %}, {{ p.created_at.strftime('%b %-d, %Y') }} by {{ p.author }}{% endif %}: {{ p.change_reason }}</p>
+</div>
+{% if procs|length > 1 %}<div class="card"><details><summary class="card-title">Earlier versions ({{ procs|length - 1 }})</summary>
+  {% for q in procs[1:] %}<div class="form-hint" style="margin-top:6px;"><strong>Version {{ q.version }}</strong>{% if q.created_at %}, {{ q.created_at.strftime('%b %-d, %Y') }} by {{ q.author }}{% endif %}: {{ q.change_reason }}<ol>{% for s in q.steps %}<li>{{ s }}</li>{% endfor %}</ol></div>{% endfor %}
+</details></div>{% endif %}
+{% if is_admin %}<div class="card" id="revise"><details><summary class="card-title">Revise the procedure (administrator)</summary>
+  <form method="post" action="/standard-work/{{ r.key }}/procedure">
+    <div class="form-group"><label for="sw-body">Steps, one per line</label><textarea id="sw-body" name="body" rows="10" style="width:100%;" required>{{ p.steps|join('\n') }}</textarea></div>
+    <div class="form-group"><label for="sw-video">Video link (optional)</label><input id="sw-video" type="url" name="video_url" value="{{ p.video_url or '' }}" style="max-width:100%;"></div>
+    <div class="form-group"><label for="sw-reason">Why it is changing</label><input id="sw-reason" type="text" name="reason" maxlength="500" required style="max-width:100%;"></div>
+    <button type="submit" class="btn btn-primary">Save as version {{ p.version + 1 }}</button>
+  </form></details></div>{% endif %}
+</div>
+{% endblock %}

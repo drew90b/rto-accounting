@@ -1,0 +1,32 @@
+{# Shared LSW-2 form pieces (D-APP-61). #}
+{% macro suggestion_fields(kinds, R, cur=None, pre_kind='', pre_key='', with_kind=True) %}
+  {% if with_kind %}<div class="form-group"><label for="kind">What is it about?</label>
+    <select id="kind" name="kind" required><option value="">Choose</option>{% for k, label in kinds.items() %}<option value="{{ k }}" {% if k == pre_kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+  <div class="form-group"><label for="responsibility_key">Which responsibility? <span class="form-hint">(optional; needed for a change)</span></label>
+    <select id="responsibility_key" name="responsibility_key"><option value="">None, or a new one</option>{% for k, r in R.items() %}<option value="{{ k }}" {% if k == pre_key %}selected{% endif %}>{{ r.title }}</option>{% endfor %}</select></div>{% endif %}
+  <div class="form-group"><label for="title">In a few words</label><input id="title" name="title" maxlength="200" required value="{{ cur.title if cur else '' }}" placeholder="e.g. Check the lot every morning before 9"></div>
+  <div class="form-group"><label for="detail">Details <span class="form-hint">(what, why, what would be better; no customer names or amounts)</span></label><textarea id="detail" name="detail" maxlength="4000">{{ cur.detail if cur else '' }}</textarea></div>
+  <details class="shop-more" {% if cur and (cur.frequency or cur.timing or cur.est_minutes or cur.dependencies or cur.resources) %}open{% endif %}><summary>How often, how long, what it needs (optional)</summary>
+    <div class="shop-form">
+    <div class="form-group"><label for="frequency">How often</label><input id="frequency" name="frequency" maxlength="40" value="{{ cur.frequency or '' if cur else '' }}" placeholder="daily, every Monday, when a car arrives"></div>
+    <div class="form-group"><label for="timing">When</label><input id="timing" name="timing" maxlength="80" value="{{ cur.timing or '' if cur else '' }}" placeholder="before 9 AM, end of the month"></div>
+    <div class="form-group"><label for="est_minutes">About how many minutes each time</label><input id="est_minutes" name="est_minutes" type="number" min="1" max="2400" inputmode="numeric" value="{{ cur.est_minutes or '' if cur else '' }}"></div>
+    <div class="form-group"><label for="dependencies">It depends on</label><textarea id="dependencies" name="dependencies" maxlength="2000" placeholder="someone else finishing first, a Frazer export, a part arriving">{{ cur.dependencies or '' if cur else '' }}</textarea></div>
+    <div class="form-group"><label for="resources">Resources needed</label><textarea id="resources" name="resources" maxlength="2000" placeholder="a tool, access to a page, training, time">{{ cur.resources or '' if cur else '' }}</textarea></div>
+    </div></details>
+{% endmacro %}
+{% macro unplanned_form(cats, R, today, back='/my-responsibilities/') %}
+<form method="post" action="/my-responsibilities/unplanned" class="shop-form">
+  <input type="hidden" name="back" value="{{ back }}">
+  <div class="form-group"><label for="u-what">What did you do?</label><input id="u-what" name="what" maxlength="300" required placeholder="e.g. Jump-started a customer's car on the lot"></div>
+  <div class="form-group"><label for="u-minutes">About how many minutes?</label><input id="u-minutes" name="minutes" type="number" min="1" max="720" inputmode="numeric" required></div>
+  <div class="form-group"><label for="u-category">Kind of work</label><select id="u-category" name="category" required><option value="">Choose</option>{% for k, l in cats.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+  <details class="shop-more"><summary>More (optional)</summary><div class="shop-form">
+    <div class="form-group"><label for="u-on">Day</label><input id="u-on" name="worked_on" type="date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}"></div>
+    <div class="form-group"><label for="u-why">Why was it unplanned?</label><input id="u-why" name="why" maxlength="1000"></div>
+    <div class="form-group"><label for="u-key">It took time from</label><select id="u-key" name="responsibility_key"><option value="">Nothing in particular</option>{% for k, r in R.items() %}<option value="{{ k }}">{{ r.title }}</option>{% endfor %}</select></div>
+    <label class="form-hint"><input type="checkbox" name="recurring" value="1"> This keeps happening</label>
+  </div></details>
+  <button type="submit" class="btn btn-secondary">Log it</button>
+</form>
+{% endmacro %}

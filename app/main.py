@@ -14,7 +14,7 @@ from app.database import get_db
 from app.models.user import User
 import app.models  # noqa: registers all models with Base
 
-from app.routes import units, customers, vendors, repair_jobs, sales, lease_accounts, payments, transactions, documents, exceptions, invoices, purchases, review, auth, frazer_intake, opening_snapshot, monthly_review, my_actions, vehicles, vehicle_questions, frazer_helper_api, frazer_helper_admin, shop, shop_readiness, unit_cash_trace
+from app.routes import units, customers, vendors, repair_jobs, sales, lease_accounts, payments, transactions, documents, exceptions, invoices, purchases, review, auth, frazer_intake, opening_snapshot, monthly_review, my_actions, vehicles, vehicle_questions, frazer_helper_api, frazer_helper_admin, shop, shop_readiness, unit_cash_trace, standard_work, my_day, my_responsibilities
 
 if len(config.SESSION_SECRET) < 32:
     raise RuntimeError(
@@ -89,6 +89,10 @@ app.include_router(vehicle_questions.router, prefix="/vehicle-questions", tags=[
 # voids, cancellations and storage places are administrator-only inside the router (PROVISIONAL, DEC-SO-01).
 app.include_router(shop_readiness.router, prefix="/shop/readiness", tags=["shop_readiness"], dependencies=_USER)
 app.include_router(shop.router, prefix="/shop", tags=["shop"], dependencies=_USER)
+# Leader Standard Work (D-APP-61/62/63; docs/standard_work.md): the independent LSW release from production's version.
+app.include_router(standard_work.router, prefix="/standard-work", tags=["standard_work"], dependencies=_USER)
+app.include_router(my_day.router, prefix="/my-day", tags=["my_day"], dependencies=_USER)
+app.include_router(my_responsibilities.router, prefix="/my-responsibilities", tags=["my_responsibilities"], dependencies=_USER)
 
 templates = Jinja2Templates(directory="app/templates")
 

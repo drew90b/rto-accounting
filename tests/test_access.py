@@ -18,6 +18,19 @@ from tests.conftest import TEST_PASSWORD
 
 # Everything an employee may reach. Any other route must answer an employee with 403.
 EMPLOYEE_ALLOWED = {
+    ("GET", "/standard-work/{key}"),               # D-APP-51: procedures are readable by everyone they apply to
+    ("GET", "/standard-work/{key}/print"),
+    ("GET", "/my-day/"),                             # D-APP-61: My Day, built from the person's own lists (read-only)
+    ("GET", "/my-responsibilities/"),
+    ("POST", "/my-responsibilities/suggest"),
+    ("GET", "/my-responsibilities/s/{pk}"),                    # the author's own (checked per suggestion)
+    ("POST", "/my-responsibilities/s/{pk}/revise"),
+    ("POST", "/my-responsibilities/s/{pk}/clarify"),
+    ("POST", "/my-responsibilities/s/{pk}/withdraw"),
+    ("POST", "/my-responsibilities/respond/{key}"),            # only an assignment that names them
+    ("POST", "/my-responsibilities/unplanned"),
+    ("POST", "/my-responsibilities/absence"),
+    ("POST", "/my-responsibilities/absence/{aid}/cancel"),
     ("GET", "/"),                                    # redirects to /purchases/new
     ("GET", "/purchases/"),
     ("GET", "/purchases/new"),

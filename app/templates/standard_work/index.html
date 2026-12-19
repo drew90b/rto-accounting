@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Standard work{% endblock %}
+{% import "standard_work/_card.html" as sw %}
+{% block content %}
+<div class="shop-page">
+<div class="page-header"><h1 class="page-title">Standard work</h1></div>
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+<p class="form-hint" style="max-width:760px;">Recurring responsibilities, who does them, their backups, and how completion is known from the records the work creates (D-APP-51). Each person sees theirs on My actions. Activity and outcomes are shown apart.</p>
+{% for row in rows %}{% set r = row.r %}{% set a = row.a %}
+<div class="card" id="sw-{{ r.key }}" style="max-width:760px;">
+  <h2 class="card-title">{{ r.title }} <span class="form-hint">· {{ r.role }} · {{ frequencies[r.frequency] }}</span></h2>
+  {% if a and a.provisional %}<p><span class="badge badge-purple">Proposed</span> Not yet official: saving below without "proposed" makes it official.</p>{% endif %}
+  {% if a %}<p>Does it: <strong>{{ a.person.display_name }}</strong>{% if a.backup %} · backup {{ a.backup.display_name }}{% endif %} · tell {{ a.escalate_to.display_name if a.escalate_to else 'an administrator' }} · due {{ a.due_time }}</p>
+  {% else %}<p><span class="badge sw-badge-not_assigned">Not assigned</span> Nobody owns this yet.</p>{% endif %}
+  {% if row.ev %}{{ sw.card({'r': r, 'a': a, 'ev': row.ev, 'role': 'owner'}, states) }}{% endif %}
+  <details class="shop-more"><summary>{{ 'Change' if a else 'Assign' }}</summary>
+    <form method="post" action="/standard-work/{{ r.key }}/assign" class="shop-form">
+      <label class="form-hint">Does it <select name="person_id" required><option value="">Choose</option>{% for u in people %}<option value="{{ u.id }}" {% if a and a.person_user_id == u.id %}selected{% endif %}>{{ u.display_name }}</option>{% endfor %}</select></label>
+      <label class="form-hint">Backup <select name="backup_id"><option value="">None</option>{% for u in people %}<option value="{{ u.id }}" {% if a and a.backup_user_id == u.id %}selected{% endif %}>{{ u.display_name }}</option>{% endfor %}</select></label>
+      <label class="form-hint">If it can't be done, tell <select name="escalate_id"><option value="">An administrator</option>{% for u in people %}<option value="{{ u.id }}" {% if a and a.escalate_to_user_id == u.id %}selected{% endif %}>{{ u.display_name }}</option>{% endfor %}</select></label>
+      <label class="form-hint">Due <input type="time" name="due_time" value="{{ a.due_time if a else r.due_time }}" required></label>
+      <input type="text" name="reason" maxlength="500" placeholder="Why (optional)" style="max-width:100%;">
+      <label class="form-hint"><input type="checkbox" name="provisional" value="1" style="width:auto"> Proposed only: show it labelled, not yet official</label>
+      <button type="submit" class="btn btn-secondary">Save</button>
+    </form></details>
+  {% if row.history|length > 1 %}<details><summary class="form-hint">Assignment history ({{ row.history|length }})</summary>
+    {% for h in row.history %}<div class="form-hint">{{ h.set_at.strftime('%Y-%m-%d %H:%M') }} UTC by {{ h.set_by.display_name }}: {{ h.person.display_name if h.person else 'nobody' }}{% if h.backup %}, backup {{ h.backup.display_name }}{% endif %}, due {{ h.due_time }}{% if h.reason %} ({{ h.reason }}){% endif %}</div>{% endfor %}
+  </details>{% endif %}
+  <p class="form-hint"><a href="/standard-work/{{ r.key }}">Procedure</a> · <a href="/standard-work/{{ r.key }}/print">Print</a> · <a href="{{ r.url }}">Open the page</a></p>
+</div>
+{% endfor %}
+</div>
+{% endblock %}

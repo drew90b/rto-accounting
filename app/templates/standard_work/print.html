@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ r.title }} · standard work</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5; color: #111; margin: 24px auto; max-width: 720px; padding: 0 16px; }
+  h1 { font-size: 24px; margin: 0 0 4px; } .meta { color: #444; font-size: 14px; }
+  ol { padding-left: 24px; } li { margin: 8px 0; } .box { border: 1px solid #999; padding: 10px 12px; margin: 12px 0; }
+  footer { margin-top: 24px; font-size: 12px; color: #555; border-top: 1px solid #ccc; padding-top: 6px; }
+  @media print { a { color: #111; text-decoration: none; } .no-print { display: none; } }
+</style></head><body>{% set p = procs[0] %}
+<p class="no-print"><a href="/standard-work/{{ r.key }}">← Back</a></p>
+<h1>{{ r.title }}</h1>
+<div class="meta">{{ r.role }} · {{ frequencies[r.frequency] }} · due {{ a.due_time if a else r.due_time }}{% if r.frequency == 'weekly' %} on {{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][r.due_weekday] }}{% endif %}{% if a %} · {{ a.person.display_name }}{% if a.backup %} (backup {{ a.backup.display_name }}){% endif %}{% endif %}</div>
+<div class="box"><strong>Done when:</strong> {{ r.completion }}</div>
+<ol>{% for s in p.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+{% if p.video_url %}<p>Video: {{ p.video_url }}</p>{% endif %}
+<div class="box"><strong>If you cannot do it:</strong> tell {{ a.escalate_to.display_name if a and a.escalate_to else 'an administrator' }}{% if a and a.backup %}; your backup is {{ a.backup.display_name }}{% endif %}.</div>
+<footer>Mudbugs RTO standard work · {{ r.key }} · version {{ p.version }}{% if p.created_at %} of {{ p.created_at.strftime('%b %-d, %Y') }}{% endif %} · printed copies may be out of date: check the app.</footer>
+</body></html>

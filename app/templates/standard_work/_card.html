@@ -1,0 +1,25 @@
+{# One standard work card: answers what today, what is overdue, what blocks it, how, and who to tell (D-APP-51). #}
+{% macro card(c, states) %}{% set ev = c.ev %}{% set r = c.r %}
+<div class="card sw-card sw-{{ ev.state }}" id="sw-card-{{ r.key }}">
+  <div class="sw-head">
+    <strong>{{ r.title }}</strong>
+    <span class="badge sw-badge-{{ ev.state }}">{{ states[ev.state] }}</span>
+    {% if c.role == 'backup' %}<span class="badge badge-gray">Backing up {{ c.a.person.display_name }}</span>{% endif %}
+    {% if c.role == 'covering' %}<span class="badge badge-orange">Covering for {{ c.a.person.display_name }} (away today)</span>{% endif %}
+    {% if c.a and c.a.provisional %}<span class="badge badge-purple">Proposed</span>{% endif %}
+  </div>
+  <div class="form-hint">{{ {'daily': 'Daily', 'weekly': 'Weekly', 'monthly': 'Monthly', 'event': 'When it happens'}[r.frequency] }} · due {{ ev.due_at.strftime('%a %-I:%M %p') if ev.due_at else '' }}{% if ev.items %} · {{ ev.done_count }} of {{ ev.items|length }} done{% endif %}</div>
+  {% if ev.note %}<p class="form-hint">{{ ev.note }}</p>{% endif %}
+  {% if ev.open_items %}<ul class="sw-items">{% for i in ev.open_items[:8] %}<li><a href="{{ i.url }}">{{ i.label }}</a> <span class="form-hint">· {{ i.evidence }}</span></li>{% endfor %}
+    {% if ev.open_items|length > 8 %}<li class="form-hint">and {{ ev.open_items|length - 8 }} more on <a href="{{ r.url }}">the page</a></li>{% endif %}</ul>
+  {% elif ev.items %}<p class="form-hint">Every item has its evidence: {% for i in ev.items[:3] %}{{ i.evidence }}{% if not loop.last %}; {% endif %}{% endfor %}{% if ev.items|length > 3 %}; …{% endif %}</p>
+  {% elif ev.state == 'nothing_due' %}<p class="form-hint">Nothing due.</p>{% endif %}
+  {% if ev.blockers %}<div class="sw-blockers"><strong>Blocking:</strong><ul>{% for t, u in ev.blockers[:5] %}<li><a href="{{ u }}">{{ t }}</a></li>{% endfor %}{% if ev.blockers|length > 5 %}<li class="form-hint">and {{ ev.blockers|length - 5 }} more</li>{% endif %}</ul></div>{% endif %}
+  {% if ev.outcome %}<p class="form-hint sw-outcome"><strong>Outcome (separate from the work):</strong> {{ ev.outcome }}</p>{% endif %}
+  <div class="sw-foot">
+    <a href="/standard-work/{{ r.key }}">How to do this</a> ·
+    <a href="{{ r.url }}">Open the page</a>
+    {% if c.a %}· If you can't: tell {{ c.a.escalate_to.display_name if c.a.escalate_to else 'an administrator' }}{% if c.a.backup and c.role != 'backup' %}; backup {{ c.a.backup.display_name }}{% endif %}{% else %}· If you can't: tell an administrator{% endif %}
+  </div>
+</div>
+{% endmacro %}
