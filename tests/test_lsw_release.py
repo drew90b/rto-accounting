@@ -66,3 +66,35 @@ def test_lsw00_creates_what_sw01_and_lsw01_create_and_every_object_is_guarded():
             src = open(files[name]).read()
             assert src.count("op.create_table(") == src.count("if _missing(")          # each table only if missing
             assert "if not _has_column(" in src or "add_column" not in src
+
+
+def _added_columns(path):
+    tree = ast.parse(open(path).read())
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "add_column":
+            col = n.args[-1]                                   # op.add_column(table, Column(...)) or batch.add_column(Column(...))
+            out.add(col.args[0].value)
+    return out
+
+
+def test_lsw10_creates_what_lsw02_and_lsw03_create_and_every_object_is_guarded():
+    """rc.3 (D-APP-70): the release line (lsw00 -> lsw10) and the development line (lswm1 -> lsw02 -> lsw03 -> xr01) create the
+    same LSW-3/4 objects, each only if missing, and lswm2 joins them."""
+    files = {f.split("/")[-1].split("_")[0]: f for f in glob.glob("alembic/versions/*.py")}
+    if "lsw10" not in files:
+        return
+    src10 = open(files["lsw10"]).read()
+    assert 'down_revision = "lsw00"' in src10
+    t10 = {n.args[0].value for n in ast.walk(ast.parse(src10)) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "create_table"}
+    assert t10 == {"lsw_workday_items", "lsw_workday_marks", "lsw_schedules", "lsw_pilots", "lsw_imports"}
+    assert _added_columns(files["lsw10"]) == {"approved_at", "approved_by_user_id", "rejected_at", "rejected_by_user_id", "review_note"}
+    assert src10.count("op.create_table(") == src10.count('if _missing("')
+    if "lsw02" in files:                                       # development line
+        t2 = {n.args[0].value for n in ast.walk(ast.parse(open(files["lsw02"]).read()))
+              if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "create_table"}
+        assert t2 == t10 and _added_columns(files["lsw03"]) == _added_columns(files["lsw10"])
+        src2, src3 = open(files["lsw02"]).read(), open(files["lsw03"]).read()
+        assert src2.count("op.create_table(") == src2.count('if _missing("')
+        assert '"approved_at" for c in sa.inspect' in src3
+        assert 'down_revision = ("xr01", "lsw10")' in open(files["lswm2"]).read()
