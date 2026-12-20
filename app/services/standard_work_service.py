@@ -31,7 +31,7 @@ Caller must db.commit().
 """
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -534,7 +534,7 @@ def _month_end_window(today: date):
 # through extraction_verdict(): the stated cutoff on an upload, a cutoff corrected by a later Frazer Intake note, and the
 # file time an Update RTO Records run recorded (stored, identical duplicate or carried). Anything that is not one complete,
 # valid, unambiguous time consistent with the rest of the record is not evidence, and the routine stays open.
-_STAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*(Z|[+-]\d{2}:?\d{2}|central|ct)?", re.IGNORECASE)
+_STAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*(Z|[+-]\d{2}:?\d{2}|central|ct)?", re.IGNORECASE | re.ASCII)
 
 
 def _when(text, naive_zone) -> tuple:
@@ -554,11 +554,13 @@ def _when(text, naive_zone) -> tuple:
     except ValueError:
         return None, f"'{raw[:40]}' is not a real date and time"
     if z == "z" or z[:1] in ("+", "-"):
-        off = "+00:00" if z == "z" else (z if ":" in z else z[:3] + ":" + z[3:])
-        try:
-            aware = datetime.fromisoformat(wall.isoformat() + off)
-        except ValueError:
+        # CQ-010: check the offset ourselves. fromisoformat() silently turns -05:60 into -06:00. Real offsets are whole
+        # minutes 00-59 and at most 14 hours either side of UTC.
+        hh, mm = (0, 0) if z == "z" else (int(z[1:3]), int(z[-2:]))
+        if hh > 14 or mm > 59 or (hh == 14 and mm):
             return None, f"'{raw[:40]}' has an impossible time-zone offset"
+        sign = -1 if z[:1] == "-" else 1
+        aware = wall.replace(tzinfo=timezone(sign * timedelta(hours=hh, minutes=mm)))
     elif z in ("central", "ct") or naive_zone is CHICAGO:
         a, b = wall.replace(tzinfo=CHICAGO, fold=0), wall.replace(tzinfo=CHICAGO, fold=1)
         if a.utcoffset() != b.utcoffset():

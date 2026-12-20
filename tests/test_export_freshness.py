@@ -92,6 +92,23 @@ def _verdict(stamp, received=RECEIVED, now=at(2027, 1, 29, 18), declared=WD0, zo
     ("2027-01-29 16:15 -05:00", True),                     # Eastern 4:15 = 3:15 Central
     ("2027-01-29T16:00:00+00:00", False),                  # 10:00 AM Central
     ("2027-01-29 15:15 +99:00", False),                    # impossible offset
+    ("2027-01-29 15:30-05:60", False),                     # CQ-010: 60 minutes is not an offset (was read as -06:00)
+    ("2027-01-29 15:30-0560", False),
+    ("2027-01-29 15:30 +05:60", False),
+    ("2027-01-29 16:14 -05:59", True),                     # 59 minutes is: 22:13 UTC = 4:13 PM Central
+    ("2027-01-29 15:15 -06:00", True),
+    ("2027-01-30 11:15 +14:00", True),                     # the largest real offset: 21:15 UTC
+    ("2027-01-30 11:16 +14:01", False),
+    ("2027-01-30 12:15 +15:00", False),
+    ("2027-01-29 15:00 -24:00", False),
+    ("2027-01-29 15:00:60", False),
+    ("2027-01-29 15:00:00Z extra", False),
+    ("2027-01-29T20:59:59Z", False),                       # one second before the window
+    ("2027-01-29T21:00:00Z", True),                        # the window opens
+    ("2027-01-29T22:15:00Z", True),                        # the receipt second
+    ("2027-01-29T22:15:01Z", False),                       # one second after receipt
+    ("２０２７-０１-２９ １５:１５", False),                   # non-ASCII digits are not accepted
+    ("2027-01-29\u00a015:15", False),                       # nor a non-breaking space
     ("2027-01-29 15:15 EST", False),                       # unsupported zone name: not guessed
     ("2027-01-29 15:15 PM", False),
     ("2027-01-29 3:15", False),
@@ -196,3 +213,28 @@ def test_cq009_the_count_requirement_is_unchanged(admin_client, db):
         export(db, kind, RECEIVED, cutoff="2027-01-29 15:15", export_date=WD0)
     ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 18))
     assert [i.done for i in ev.items] == [True, True, True, False] and ev.state != "done"
+
+
+@pytest.mark.parametrize("stamp", ["2027-01-29 15:30-05:60", "2027-01-29 15:30-0560"])
+@pytest.mark.parametrize("suspect", range(3))
+@pytest.mark.parametrize("via_note", [False, True])
+def test_cq010_impossible_offset_minutes_never_clear_the_capture(admin_client, db, stamp, suspect, via_note):
+    """Codex CQ-010: 2 inputs x each export type x original or correction of a valid time = 12 scenarios."""
+    admin = user(db, "testadmin")
+    _route_uploads(admin_client, db, lambda k: stamp if k == KINDS[suspect] else "2027-01-29 15:15", via_note)
+    svc.record_cash_count(db, admin, at(2027, 1, 29, 17, 32))
+    db.commit()
+    ev = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 18))
+    assert not ev.items[suspect].done and "impossible time-zone offset" in ev.items[suspect].evidence
+    assert ev.state != "done"
+
+
+def test_cq010_helper_offsets_follow_the_same_rule(admin_client, db):
+    admin = user(db, "testadmin")
+    r = helper_run(db, {})
+    r.results_json = {"vehicles": {"outcome": "stored", "file_written_at": "2027-01-29T15:30:00-05:60", "received_at": "2027-01-29T22:00:00"},
+                      "payments": {"outcome": "stored", "file_written_at": "2027-01-29T15:59:00-05:59", "received_at": "2027-01-29T22:00:00"}}
+    db.flush()
+    items = svc.evaluate(db, "month_end_capture", admin, at(2027, 1, 29, 18)).items
+    assert not items[0].done and "impossible time-zone offset" in items[0].evidence
+    assert items[2].done                                                     # 21:58 UTC = 3:58 PM Central, before receipt
