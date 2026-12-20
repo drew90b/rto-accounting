@@ -23,9 +23,13 @@ Rules enforced:
     earlier is done for the day when it is resolved, or when its next-action date was moved forward today together with
     a note saying what was done (documented progress), or when an administrator other than the owner moved the date
     (an approved deferral). A question whose date is in the future needs nothing today.
+  - Month-end capture (CQ-007, CQ-009): an export counts only on evidence of when Frazer TOOK it, judged by the one rule
+    extraction_verdict() for every path (stated cutoff, correcting note, helper file time). Invalid, ambiguous, future,
+    after-receipt or contradictory evidence leaves the routine open with the reason; arrival time never counts.
 
 Caller must db.commit().
 """
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
@@ -526,40 +530,116 @@ def _month_end_window(today: date):
     return wd0, datetime(wd0.year, wd0.month, wd0.day, h, m), datetime(nxt.year, nxt.month, nxt.day)
 
 
-def _parse_cutoff(text: str) -> Optional[datetime]:
-    """A stated Frazer cutoff such as '2027-01-29 17:40' or '2027-01-29T17:40' (Central). Anything else is Unknown."""
-    t = (text or "").strip().replace("T", " ")
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+# One rule for "when did Frazer take this export?" (CQ-007, CQ-009). Every path that can clear month_end_capture goes
+# through extraction_verdict(): the stated cutoff on an upload, a cutoff corrected by a later Frazer Intake note, and the
+# file time an Update RTO Records run recorded (stored, identical duplicate or carried). Anything that is not one complete,
+# valid, unambiguous time consistent with the rest of the record is not evidence, and the routine stays open.
+_STAMP = re.compile(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*(Z|[+-]\d{2}:?\d{2}|central|ct)?", re.IGNORECASE)
+
+
+def _when(text, naive_zone) -> tuple:
+    """(Central wall time, UTC) for ONE complete date-time, or (None, why). The whole text must be the time: nothing is
+    truncated or guessed. Accepted: 'YYYY-MM-DD HH:MM[:SS]' or with 'T', then optionally 'Central'/'CT', 'Z' or an offset
+    such as '-06:00' (converted). With no zone the time is in naive_zone (Central for what people type, UTC for what the
+    helper recorded). A Central time that falls in a daylight-saving change (repeated or skipped hour) is ambiguous."""
+    raw = (text or "").strip()
+    if not raw or raw.lower() == "unknown":
+        return None, "unknown"
+    m = _STAMP.fullmatch(raw)
+    if not m:
+        return None, f"'{raw[:40]}' is not one complete date and time (for example 2027-01-29 17:40)"
+    d, t, z = m.group(1), m.group(2), (m.group(3) or "").lower()
+    try:
+        wall = datetime.strptime(f"{d} {t}", "%Y-%m-%d %H:%M:%S" if t.count(":") == 2 else "%Y-%m-%d %H:%M")
+    except ValueError:
+        return None, f"'{raw[:40]}' is not a real date and time"
+    if z == "z" or z[:1] in ("+", "-"):
+        off = "+00:00" if z == "z" else (z if ":" in z else z[:3] + ":" + z[3:])
         try:
-            return datetime.strptime(t[:19] if fmt.endswith("%S") else t[:16], fmt)
+            aware = datetime.fromisoformat(wall.isoformat() + off)
         except ValueError:
-            continue
-    return None
+            return None, f"'{raw[:40]}' has an impossible time-zone offset"
+    elif z in ("central", "ct") or naive_zone is CHICAGO:
+        a, b = wall.replace(tzinfo=CHICAGO, fold=0), wall.replace(tzinfo=CHICAGO, fold=1)
+        if a.utcoffset() != b.utcoffset():
+            return None, f"'{raw[:40]}' falls in a daylight-saving change and is ambiguous"
+        aware = a
+    else:
+        aware = wall.replace(tzinfo=naive_zone)
+    return aware.astimezone(CHICAGO).replace(tzinfo=None), aware.astimezone(UTC).replace(tzinfo=None)
 
 
-def _export_after_closing(db: Session, runs: list, t: str, lo: datetime, hi: datetime, frm: datetime, wd0: date) -> tuple:
-    """CQ-007: when an export was EXTRACTED, not when it arrived. Confirmed only by (a) a helper run whose file for this type
-    was written by Frazer inside the closing window (stored, or an identical duplicate), or (b) an upload whose stated cutoff
-    lies inside the window. Arrival inside the window with an unknown or earlier cutoff is kept open for review."""
+def extraction_verdict(stamp, *, naive_zone, received_utc: Optional[datetime], now_local: datetime,
+                       declared: Optional[date], frm: datetime, to: datetime) -> tuple:
+    """THE freshness rule for one piece of evidence. Returns (confirmed, Central time or None, reason).
+    Confirmed only when the time is valid (_when), not later than the file was received, not in the future, on the
+    declared export date when one was declared, and inside the closing window frm <= time < to (Central)."""
+    local, utc = _when(stamp, naive_zone)
+    if local is None:
+        return False, None, utc
+    if received_utc is not None and utc > received_utc:
+        rec = received_utc.replace(tzinfo=UTC).astimezone(CHICAGO)
+        return False, local, f"{local:%-I:%M %p %b %-d} is after the file was received ({rec:%-I:%M %p %b %-d}): impossible"
+    if local > now_local:
+        return False, local, f"{local:%-I:%M %p %b %-d} is in the future"
+    if declared is not None and local.date() != declared:
+        return False, local, f"{local:%-I:%M %p %b %-d} contradicts the declared export date {declared:%b %-d}"
+    if not frm <= local < to:
+        return False, local, f"{local:%-I:%M %p %b %-d} is outside the closing window"
+    return True, local, f"{local:%-I:%M %p %b %-d}, after closing"
+
+
+def _helper_received(r, res) -> Optional[datetime]:
+    v = res.get("received_at")
+    if v:
+        got, utc = _when(v, UTC)
+        return utc if got is not None else None
+    return getattr(r, "finished_at", None)
+
+
+def _export_after_closing(db: Session, runs: list, t: str, frm: datetime, to: datetime, now: datetime, wd0: date) -> tuple:
+    """CQ-007/CQ-009: when an export was EXTRACTED, never when it arrived, judged by extraction_verdict(). Evidence:
+    (a) a helper run whose file for this type was stored, an identical duplicate or carried, using the file time Frazer wrote;
+    (b) an upload, using its stated cutoff, or the cutoff in the newest Frazer Intake note that states one (a correction
+    supersedes the original, which is never changed). One confirmed piece is enough; every rejected piece says why."""
     from app.models.frazer_intake import FrazerUpload
+    lo = frm.replace(tzinfo=CHICAGO).astimezone(UTC).replace(tzinfo=None)
+    reasons = []
     for r in runs:
         res = (r.results_json or {}).get(t) or {}
         if res.get("outcome") in ("stored", "duplicate", "carried") and res.get("file_written_at"):
-            if lo <= datetime.fromisoformat(res["file_written_at"]) < hi:
-                return True, f"Frazer wrote the file after closing (helper run {r.run_id})"
+            try:
+                declared = date.fromisoformat(res["export_date"]) if res.get("export_date") else None
+            except (TypeError, ValueError):
+                declared = None
+                reasons.append(f"helper run {r.run_id}: its export date is not a date")
+                continue
+            received = _helper_received(r, res)
+            if received is not None and received < lo:
+                continue                                   # an earlier run: not evidence for this capture
+            ok, when, why = extraction_verdict(res["file_written_at"], naive_zone=UTC, received_utc=received,
+                                               now_local=now, declared=declared, frm=frm, to=to)
+            if ok:
+                return True, f"Frazer wrote the file at {why} (helper run {r.run_id})"
+            if when is None or frm <= when < to:
+                reasons.append(f"helper run {r.run_id}: file time {why}")
     ups = (db.query(FrazerUpload).filter(FrazerUpload.export_type == t, FrazerUpload.status == "parsed",
                                          FrazerUpload.uploaded_at >= lo).order_by(FrazerUpload.uploaded_at).all())
-    reasons = []
     for up in ups:
         stated = [n.actual_cutoff for n in getattr(up, "notes", []) if getattr(n, "actual_cutoff", None)]
-        cut = _parse_cutoff(stated[-1] if stated else up.actual_cutoff)
-        if cut is not None and frm <= cut < hi.replace(tzinfo=UTC).astimezone(CHICAGO).replace(tzinfo=None):
-            return True, f"upload {up.upload_id}: Frazer cut off at {cut:%-I:%M %p %b %-d}, after closing"
-        if cut is not None:
-            reasons.append(f"upload {up.upload_id} was cut off at {cut:%-I:%M %p %b %-d}, outside the closing window: run it again")
-        elif up.uploaded_at < hi:
+        ok, when, why = extraction_verdict(stated[-1] if stated else up.actual_cutoff, naive_zone=CHICAGO,
+                                           received_utc=up.uploaded_at, now_local=now, declared=up.declared_export_date,
+                                           frm=frm, to=to)
+        if ok:
+            return True, f"upload {up.upload_id}: Frazer cut off at {why}"
+        if why == "unknown":
             reasons.append(f"upload {up.upload_id} arrived after closing, but when Frazer was cut off is unknown: "
                            "record the cutoff time on Frazer Intake, or run Update RTO Records again")
+        elif why.endswith("outside the closing window"):
+            reasons.append(f"upload {up.upload_id} was cut off at {why}: run it again")
+        else:
+            reasons.append(f"upload {up.upload_id}: the stated cutoff {why}. Correct it with a note on Frazer Intake, "
+                           "or run Update RTO Records again")
     return False, ("; ".join(reasons) if reasons else
                    f"no export taken between {frm:%-I:%M %p} {wd0:%b %-d} and the next workday")
 
@@ -575,12 +655,10 @@ def _month_end(db: Session, person: Optional[User], now: datetime, lead: bool) -
         return ev
     wd0, frm, to = w
     late = today > wd0
-    to_utc = lambda dt: dt.replace(tzinfo=CHICAGO).astimezone(UTC).replace(tzinfo=None)
-    lo, hi = to_utc(frm), to_utc(to)
     runs = db.query(FrazerHelperRun).filter(FrazerHelperRun.status.in_(("complete", "partial"))).order_by(FrazerHelperRun.id.desc()).limit(200).all()
     for t in fh.EXPORT_TYPES:
         label = FRAZER_LABELS.get(t, t)
-        got, why = _export_after_closing(db, runs, t, lo, hi, frm, wd0)
+        got, why = _export_after_closing(db, runs, t, frm, to, now, wd0)
         ev.items.append(Item(f"{label} export after closing on {wd0:%a %b %-d}", "/standard-work/month_end_capture", got, why,
                              late=late and not got))
     counted = _covered(_coverage(db, "cash_count"), wd0)

@@ -246,5 +246,12 @@ Drew added three finance responsibilities to the pilot on 2026-12-19. They are c
 - **Month-end capture** (`month_end_capture`, monthly, due 5:30 PM on WD0, general manager).
   - Done when all three Frazer exports were confirmed after closing on WD0 (from 3:00 PM, provisional, until the next workday) and the WD0 cash count is recorded.
   - If missing, it is late on the next workday. After that it is a recorded miss, not a permanent overdue.
+  - **When an export was taken (CQ-007, CQ-009): one rule, `extraction_verdict()`.** Arrival time never counts. The evidence is the cutoff stated on the upload, or in the newest Frazer Intake note that states one (a correction supersedes the original; the original is never changed), or the file time recorded by an Update RTO Records run (stored, identical duplicate or carried). It counts only when it is:
+    - one complete, real date and time: `YYYY-MM-DD HH:MM`, optionally with seconds, a `T`, and `Central`/`CT`, `Z` or an offset such as `-06:00` (converted). Without a zone, a typed time is Central and a helper time is UTC. Nothing is truncated or guessed; trailing text, other formats, impossible dates or offsets and Central times inside a daylight-saving change are not evidence;
+    - no later than the file was received, and not in the future;
+    - on the declared export date, when one was declared;
+    - inside the closing window.
+
+    Anything else leaves the export open and says why. One valid piece of evidence is enough.
   - The 31 Dec 2026 capture is checked on Mon 4 Jan 2027. That count was on paper before the release. An administrator records it in the Monthly Review (December, Cash counts, covering 31 Dec), and the item then shows done.
   - The paper sheets (lot walk, unpaid bills, deals, floor plan) are checked by their verifiers, not by the app.
