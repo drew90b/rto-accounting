@@ -243,8 +243,8 @@ Drew added three finance responsibilities to the pilot on 2026-12-19. They are c
   - Done when "Bank statements" source records cover every day of the previous week.
   - The first check is Mon 11 Jan 2027 and covers 1–10 Jan.
   - The match itself is prepared outside the app (J2) until the finance release.
-- **Month-end capture** (`month_end_capture`, monthly, due 5:30 PM on WD0, general manager).
-  - Done when all three Frazer exports were confirmed after closing on WD0 (from 3:00 PM, provisional, until the next workday) and the WD0 cash count is recorded.
+- **Month-end capture** (`month_end_capture`, monthly, due 5:30 PM on the month's **last operating day**, general manager).
+  - Done when all three Frazer exports were confirmed after closing on the last operating day (from 3:00 PM, provisional, until trading resumes at the start of the next operating day) and that day's cash count is recorded. With Saturdays open, January 2027 ends on Sat 30 Jan and December's window closes at the start of Sat 2 Jan (CQ-015, SAT-01). An export taken after trading resumed never counts; it says so and needs a person's review. The check stays shown until the next accounting workday. The accounting close deadlines (BD1–BD10) are unchanged.
   - If missing, it is late on the next workday. After that it is a recorded miss, not a permanent overdue.
   - **When an export was taken (CQ-007, CQ-009): one rule, `extraction_verdict()`.** Arrival time never counts. The evidence is the cutoff stated on the upload, or in the newest Frazer Intake note that states one (a correction supersedes the original; the original is never changed), or the file time recorded by an Update RTO Records run (stored, identical duplicate or carried). It counts only when it is:
     - one complete, real date and time: `YYYY-MM-DD HH:MM`, optionally with seconds, a `T`, and `Central`/`CT`, `Z` or an offset such as `-06:00` (converted). Without a zone, a typed time is Central and a helper time is UTC. Nothing is truncated or guessed; trailing text, other formats, impossible dates or offsets and Central times inside a daylight-saving change are not evidence;

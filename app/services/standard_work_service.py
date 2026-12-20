@@ -113,7 +113,7 @@ def _due(r: Responsibility, when: datetime, due_time: str) -> datetime:
     if r.frequency == "weekly" and r.due_weekday is not None:
         d = d - timedelta(days=d.weekday()) + timedelta(days=r.due_weekday)
     elif r.frequency == "monthly":
-        w = _month_end_window(d)                   # due on the last workday (WD0) of the month being captured
+        w = _month_end_window(d)                   # due on the last operating day of the month being captured (CQ-015)
         if w is not None:
             d = w[0]
     return datetime(d.year, d.month, d.day, h, m)
@@ -526,20 +526,44 @@ def _money_check(db: Session, person: Optional[User], now: datetime, lead: bool)
     return ev
 
 
-def _month_end_window(today: date):
-    """The WD0 whose capture is being checked today, and the local window that counts as after closing, or None."""
+def _last_operating_day(first: date) -> date:
+    """The last day of first's month the business trades (saved operating days, holidays excluded). CQ-015/SAT-01: with
+    Saturdays open, January 2027 ends on Sat 30 Jan, not on the accounting calendar's Fri 29 Jan."""
     from app.services import business_calendar as bc
-    this = bc.wd0_for_month(today.replace(day=1))
-    prev_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
-    prev = bc.wd0_for_month(prev_month)
+    d = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    while d >= first:
+        if _workday(d):
+            return d
+        d -= timedelta(days=1)
+    return bc.wd0_for_month(first)                     # no operating day at all (misconfigured): the accounting WD0
+
+
+def _next_operating_day(d: date) -> date:
+    """The first day after d the business trades again."""
+    from app.services import business_calendar as bc
+    for i in range(1, 15):
+        if _workday(d + timedelta(days=i)):
+            return d + timedelta(days=i)
+    return bc.next_workday(d)
+
+
+def _month_end_window(today: date):
+    """The capture day whose month-end is being checked today, and the local window that counts as "after closing", or None.
+    THE window rule (CQ-015, SAT-01): it opens at MONTH_END_AFTER on the month's last OPERATING day and closes when trading
+    resumes, at the start of the next operating day. Exports taken after that hold the next period's activity, so they can
+    never satisfy the month, however late in the accounting calendar the check is made. The routine stays visible until the
+    later of the next accounting workday and the next operating day, so Monday's review still shows it."""
+    from app.services import business_calendar as bc
+    this = _last_operating_day(today.replace(day=1))
+    prev = _last_operating_day((today.replace(day=1) - timedelta(days=1)).replace(day=1))
     if today >= this:
         wd0 = this
-    elif today <= bc.next_workday(prev):
+    elif today <= max(bc.next_workday(prev), _next_operating_day(prev)):
         wd0 = prev
     else:
         return None
     h, m = (int(x) for x in MONTH_END_AFTER.split(":"))
-    nxt = bc.next_workday(wd0)
+    nxt = _next_operating_day(wd0)
     return wd0, datetime(wd0.year, wd0.month, wd0.day, h, m), datetime(nxt.year, nxt.month, nxt.day)
 
 
@@ -612,6 +636,13 @@ def _helper_received(r, res) -> Optional[datetime]:
     return getattr(r, "finished_at", None)
 
 
+def _after_resumed(src: str, when: datetime, to: datetime, wd0: date) -> str:
+    """CQ-015: evidence taken once trading had resumed holds later activity. It is kept as it is (its own time), but it
+    never counts for the month: a person must review it."""
+    return (f"{src} was taken at {when:%-I:%M %p %a %b %-d}, after trading resumed on {to:%a %b %-d}: it cannot be the "
+            f"capture for {wd0:%b %-d}. Label it \"as of {when:%b %-d}\" and tell Drew (manual review)")
+
+
 def _export_after_closing(db: Session, runs: list, t: str, frm: datetime, to: datetime, now: datetime, wd0: date) -> tuple:
     """CQ-007/CQ-009: when an export was EXTRACTED, never when it arrived, judged by extraction_verdict(). Evidence:
     (a) a helper run whose file for this type was stored, an identical duplicate or carried, using the file time Frazer wrote;
@@ -636,7 +667,9 @@ def _export_after_closing(db: Session, runs: list, t: str, frm: datetime, to: da
                                                now_local=now, declared=declared, frm=frm, to=to)
             if ok:
                 return True, f"Frazer wrote the file at {why} (helper run {r.run_id})"
-            if when is None or frm <= when < to:
+            if when is not None and when >= to:
+                reasons.append(_after_resumed(f"helper run {r.run_id}", when, to, wd0))
+            elif when is None or frm <= when < to:
                 reasons.append(f"helper run {r.run_id}: file time {why}")
     ups = (db.query(FrazerUpload).filter(FrazerUpload.export_type == t, FrazerUpload.status == "parsed",
                                          FrazerUpload.uploaded_at >= lo).order_by(FrazerUpload.uploaded_at).all())
@@ -650,19 +683,23 @@ def _export_after_closing(db: Session, runs: list, t: str, frm: datetime, to: da
         if why == "unknown":
             reasons.append(f"upload {up.upload_id} arrived after closing, but when Frazer was cut off is unknown: "
                            "record the cutoff time on Frazer Intake, or run Update RTO Records again")
+        elif when is not None and when >= to and why.endswith("outside the closing window"):
+            reasons.append(_after_resumed(f"upload {up.upload_id}", when, to, wd0))
         elif why.endswith("outside the closing window"):
             reasons.append(f"upload {up.upload_id} was cut off at {why}: run it again")
         else:
             reasons.append(f"upload {up.upload_id}: the stated cutoff {why}. Correct it with a note on Frazer Intake, "
                            "or run Update RTO Records again")
     return False, ("; ".join(reasons) if reasons else
-                   f"no export taken between {frm:%-I:%M %p} {wd0:%b %-d} and the next workday")
+                   f"no export taken between {frm:%-I:%M %p} {wd0:%b %-d} and the start of trading on {to:%a %b %-d}")
 
 
 def _month_end(db: Session, person: Optional[User], now: datetime, lead: bool) -> Evaluation:
     from app.models.frazer_helper import FrazerHelperRun
     from app.models.frazer_intake import FrazerUpload
     from app.services import frazer_helper_service as fh
+    from app.services import lsw_service as ls
+    ls.sync_schedules(db)                      # the window follows the saved operating days, loaded here (CQ-013, CQ-015)
     ev = Evaluation("month_end_capture", "")
     today = now.date()
     w = _month_end_window(today)
@@ -678,7 +715,7 @@ def _month_end(db: Session, person: Optional[User], now: datetime, lead: bool) -
                              late=late and not got))
     counted = _covered(_coverage(db, "cash_count"), wd0)
     ev.items.append(Item(f"Cash count for {wd0:%b %-d} recorded", "/standard-work/cash_count", counted,
-                         "recorded" if counted else "no count recorded for the last workday", late=late and not counted))
+                         "recorded" if counted else "no count recorded for the last operating day", late=late and not counted))
     ev.outcome = ("The lot walk, unpaid bills, deals, floor-plan file and count sheet are on paper: they are checked by their "
                   "verifiers on the next workday (the year-end packet, sheet F).")
     return ev
