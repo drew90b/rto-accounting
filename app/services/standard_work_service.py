@@ -471,10 +471,24 @@ def _cash_count(db: Session, person: Optional[User], now: datetime, lead: bool) 
     return ev
 
 
+def cash_count_start(today: date) -> date:
+    """First day a count recorded today may cover (CQ-013): the day after the business's previous OPERATING day (the saved
+    operating days, Saturday included when set, holidays excluded), never before the 1st of the month. Only closed days are
+    carried; a missed operating day stays a gap. A person's own days off never close a trading day, so no user is passed."""
+    first = today.replace(day=1)
+    d = today - timedelta(days=1)
+    while d >= first and not _workday(d):
+        d -= timedelta(days=1)
+    return max(d + timedelta(days=1), first)
+
+
 def record_cash_count(db: Session, who: User, now: Optional[datetime] = None):
     """One tap (D-APP-64): today's count is done and the signed sheet filed. Writes the Monthly Review source record (insert-only)
-    covering today and any closed days since the last workday, never a skipped workday: a missed count stays a gap."""
+    covering today and any closed days since the previous operating day (cash_count_start), never a skipped operating day
+    such as a missed Saturday: a missed count stays a gap in the board and the Monthly Review."""
     from app.services import monthly_review_service as mr
+    from app.services import lsw_service as ls
+    ls.sync_schedules(db)              # this worker may never have loaded the saved operating days (CQ-013)
     now = now or local_now()
     today = now.date()
     a = assignment(db, "cash_count")
@@ -484,8 +498,7 @@ def record_cash_count(db: Session, who: User, now: Optional[datetime] = None):
         raise StandardWorkError(f"{today:%A} is not an operating day: there is no count to record.")
     if _covered(_coverage(db, "cash_count"), today):
         raise StandardWorkError("Today's count is already recorded.")
-    from app.services.business_calendar import prev_workday
-    start = max(prev_workday(today) + timedelta(days=1), today.replace(day=1))
+    start = cash_count_start(today)
     return mr.add_attestation(db, who, today.replace(day=1), source_key="cash_count", status="received",
                               coverage_start=start.isoformat(), coverage_end=today.isoformat(), where_kept=CASH_COUNT_KEPT,
                               note=f"Recorded from standard work by {who.display_name}.")

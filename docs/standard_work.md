@@ -236,7 +236,7 @@ Drew added three finance responsibilities to the pilot on 2026-12-19. They are c
 
 - **End-of-day cash count** (`cash_count`, daily 5:30 PM, general manager; backup proposed: collections).
   - The count stays on paper: two people count and sign, and the sheet is filed.
-  - One tap, **Count done and sheet filed**, records a Monthly Review "Cash counts" source record. It covers today and any closed days since the previous workday. Only the assigned person, their backup or an administrator can press it.
+  - One tap, **Count done and sheet filed**, records a Monthly Review "Cash counts" source record. It covers today and any **closed** days since the business's previous **operating** day (`cash_count_start`, CQ-013). Closed means not in the saved operating days (Saturday counts when it is set), or a holiday. A person's own day off never closes a trading day, and a count never reaches back before the 1st of the month. Only the assigned person, their backup or an administrator can press it.
   - **A missed workday is never covered later.** It stays a gap on the board and in the Monthly Review.
   - Nothing is due before 1 Jan 2027.
 - **Weekly money check** (`weekly_money_check`, Monday 12:00 PM, administrator).
