@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from app.models.enums import PurchaseEventAction, ReviewStatus
 from app.models.purchase import Purchase
+from app.models.shop import ShopOrderLine
 from app.models.purchase_event import PurchaseEvent
 from app.models.transaction import Transaction
 from app.models.unit import Unit
@@ -230,15 +231,18 @@ def test_when_more_than_one_vehicle_qualifies_nothing_links_and_review_waits(adm
     r = admin_client.post(f"/purchases/{p.id}/reviewed", follow_redirects=False)
     assert "error=" in r.headers["location"] and last_purchase(db).review_status == ReviewStatus.pending
 
-    # Listing it in Parts is refused before anything is saved, and the form keeps what was typed.
+    # rc.9 (Drew, D-APP-108): listing it in Parts no longer blocks. The purchase is saved unlinked ("needs vehicle
+    # match"), the part waits until one vehicle is chosen, and nothing guesses between the two.
     n = db.query(Purchase).count()
     r = post_purchase(employee_client, stock_number="LOT-9", parts_track="1", part_description="Wiper blades")
-    assert r.status_code == 400 and "matches more than one vehicle" in r.text and 'value="Wiper blades"' in r.text
-    assert db.query(Purchase).count() == n
+    assert r.status_code == 303 and "part=pending" in r.headers["location"]
+    assert db.query(Purchase).count() == n + 1 and last_purchase(db).unit_id is None
+    assert db.query(ShopOrderLine).count() == 0
 
     # Typing the unit number of the right one resolves it.
     edit(employee_client, p, stock_number=b.unit_id)
-    assert last_purchase(db).unit_id == b.id
+    db.expire_all()
+    assert db.get(Purchase, p.id).unit_id == b.id          # the purchase that was edited (rc.9 saved one more above)
 
 
 def test_identifiers_that_point_to_different_vehicles_are_a_conflict_not_a_choice(admin_client, db):

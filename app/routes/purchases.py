@@ -232,15 +232,15 @@ def match_stock(q: str = "", category: str = "", db: Session = Depends(get_db)):
         vehicle = is_vehicle_purchase(PurchaseCategory(category)) if category else False
     except ValueError:
         vehicle = False
-    m = match_expense_vehicle(q, db)
+    m = match_expense_vehicle(shop_service.clean_identifier(q), db)
     if vehicle or not m.typed:
         return JSONResponse({"status": "none", "text": ""})
     if m.ambiguous:
         return JSONResponse({"status": "ambiguous", "text": f'Matches more than one vehicle ({"; ".join(unit_label(u) for u in m.candidates)}). '
-                                                             "It won't be linked. Type the unit number of the right one."})
+                                                             "It will be saved as Unlinked — needs vehicle match. Tap Choose vehicle to pick the right one."})
     if m.unit is not None:
         return JSONResponse({"status": "match", "text": f"Will link to {unit_label(m.unit)} (by its {m.how(m.unit)})."})
-    return JSONResponse({"status": "unmatched", "text": "Matches no vehicle on file. It will be saved but not linked to a vehicle."})
+    return JSONResponse({"status": "unmatched", "text": "Not in the app's vehicles yet. It will be saved as Unlinked — needs vehicle match (a part is listed in Parts once matched)."})
 
 
 @router.get("/new", response_class=HTMLResponse)
@@ -294,18 +294,22 @@ async def create_purchase(
                 url=f"/purchases/{already.id}/edit?msg=This+purchase+was+already+recorded.+Nothing+was+saved+twice.", status_code=303)
     if not payment_source.strip():
         return await _refuse(request, db, 'Payment source is required. Type "Unknown - needs review" if you don\'t know.')
+    stock_number = shop_service.clean_identifier(stock_number)      # ": 021434" -> "021434" (rc.9, D-APP-108)
     track_part = bool(parts_track)
+    part_pending = False
     part_description = part_description.strip() or description.strip()
     part_quantity = part_quantity.strip() or "1"
     if track_part:
-        # Refuse a part that cannot be tracked before anything is saved, so a refusal never leaves a purchase behind.
+        # Refuse only what the person can fix on this screen (category, description, quantity). A vehicle that isn't
+        # on file, or several that match, no longer blocks the save (rc.9, D-APP-108): the purchase is saved as
+        # "Unlinked — needs vehicle match" and the part is listed in Parts once the vehicle is matched.
         try:
             m = match_expense_vehicle(stock_number, db)
-            if m.ambiguous:
-                raise shop_service.ShopError(
-                    f'Stock number "{m.typed}" matches more than one vehicle ('
-                    + "; ".join(unit_label(u) for u in m.candidates) + "). Type the unit number of the right one.")
-            shop_service.check_purchase_part(PurchaseCategory(category), m.unit, part_description, part_quantity, stock_number)
+            if m.unit is None:
+                shop_service.check_purchase_part_details(PurchaseCategory(category), part_description, part_quantity)
+                track_part, part_pending = False, True
+            else:
+                shop_service.check_purchase_part(PurchaseCategory(category), m.unit, part_description, part_quantity, stock_number)
         except (shop_service.ShopError, ValueError) as e:
             return await _refuse(request, db, str(e))
     try:
@@ -388,9 +392,9 @@ async def create_purchase(
             status_code=303)
     if part_line is not None:
         return RedirectResponse(url=f"/purchases/{purchase.id}/edit?msg=Purchase+recorded.+The+part+is+listed+in+Parts.", status_code=303)
-    if stock_link_issue(purchase):
+    if stock_link_issue(purchase) or part_pending:
         # Saved as typed, but never reported as a plain success: the page leads with the unlinked warning (C-01D).
-        return RedirectResponse(url=f"/purchases/{purchase.id}/edit?saved=1", status_code=303)
+        return RedirectResponse(url=f"/purchases/{purchase.id}/edit?saved=1" + ("&part=pending" if part_pending else ""), status_code=303)
     return RedirectResponse(url=f"/purchases/{purchase.id}/edit?" + urlencode({"msg": "Purchase recorded." + _linked_note(purchase)}), status_code=303)
 
 
@@ -409,7 +413,7 @@ def edit_purchase_form(
         .first()
     )
     return templates.TemplateResponse("purchases/form.html", {
-        "request": request,
+        "request": request, "part_pending": request.query_params.get("part") == "pending",
         "purchase": purchase,
         "receipt": receipt,
         "editable": is_editable(purchase),
@@ -502,6 +506,7 @@ async def update_purchase(
                 setattr(purchase, field, _d(typed_value))
     purchase.category = PurchaseCategory(category)
     purchase.site_location = site_location or None
+    stock_number = shop_service.clean_identifier(stock_number)
     purchase.stock_number = stock_number or None
     purchase.mileage = _parse_int(mileage)
     purchase.description = description or None
@@ -517,7 +522,10 @@ async def update_purchase(
     changes = changes_between(before, purchase_snapshot(purchase))
     # Tracking can be turned on after the fact. A purchase that already tracks a part keeps that one line: saving again
     # never adds another (REQ-SO-14).
-    if parts_track and shop_service.purchase_line(db, purchase) is None:
+    part_pending = False
+    if parts_track and shop_service.purchase_line(db, purchase) is None and purchase.unit_id is None:
+        part_pending = True        # rc.9: listed in Parts once the vehicle is matched; the edit itself is kept
+    elif parts_track and shop_service.purchase_line(db, purchase) is None:
         try:
             part_line, part_created = shop_service.track_purchase_part(
                 db, user, purchase, part_description.strip() or (description or "").strip(), part_quantity.strip() or "1",
@@ -545,8 +553,8 @@ async def update_purchase(
                   changes={"receipt": [None, saved.original_filename]})
 
     db.commit()
-    if stock_link_issue(purchase):
-        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?saved=1", status_code=303)
+    if stock_link_issue(purchase) or part_pending:
+        return RedirectResponse(url=f"/purchases/{purchase_id}/edit?saved=1" + ("&part=pending" if part_pending else ""), status_code=303)
     return RedirectResponse(url=f"/purchases/{purchase_id}/edit?" + urlencode({"msg": "Purchase updated." + _linked_note(purchase)}), status_code=303)
 
 

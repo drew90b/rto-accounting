@@ -36,8 +36,12 @@ def test_the_picker_lists_vehicles_in_progress_with_identity_only_for_employees(
     sold, leased = mkunit(db, 3, UnitStatus.sold), mkunit(db, 4, UnitStatus.leased_rto_active)
     data = picker(employee_client)
     assert [u["unit_number"] for u in data["units"]] == [waiting.unit_id, wip.unit_id]           # outside WIP: not listed
-    assert data["units"][0] == {"id": waiting.id, "stock": waiting.unit_id, "unit_number": waiting.unit_id,
-                                "vehicle": "2016 TESTMAKE MODEL2", "vin": waiting.vin_serial, "status": "", "in_progress": True}
+    first = dict(data["units"][0])
+    for k in ("source", "last6", "frazer_stock", "label"):        # rc.9 identity fields (D-APP-108)
+        first.pop(k, None)
+    assert first == {"id": waiting.id, "stock": waiting.unit_id, "unit_number": waiting.unit_id,
+                     "vehicle": "2016 TESTMAKE MODEL2", "vin": waiting.vin_serial, "status": "", "in_progress": True}
+    assert data["units"][0]["source"] == "app" and data["units"][0]["label"]
     assert "4000" not in employee_client.get("/shop/units/picker", params={"scope": "all"}).text   # never cost
     # an administrator also sees the status label
     assert picker(admin_client)["units"][0]["status"] == "Waiting parts"

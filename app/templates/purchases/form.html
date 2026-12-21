@@ -11,6 +11,12 @@
 </div>
 
 {% set error_msg = error if error is defined and error else request.query_params.get('error') %}
+{% if part_pending %}
+<div class="card" data-part-pending="1" style="border-left:4px solid #d97706;margin-bottom:12px;max-width:760px;">
+  <div class="card-title" style="color:#92400e;">Saved as Unlinked — needs vehicle match</div>
+  <p style="margin:4px 0 0;font-size:14px;">The vehicle isn't in the app yet, so the part is <strong>not listed in Parts yet</strong>. Nothing else is needed from you: once the vehicle is matched, open this purchase and tick "list it in Parts".</p>
+</div>
+{% endif %}
 {% if error_msg %}
 <div class="alert-error" style="background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;padding:10px 14px;border-radius:6px;margin-bottom:12px;font-size:13px;max-width:680px;">{{ error_msg | replace('+', ' ') }}</div>
 {% endif %}
@@ -390,11 +396,14 @@
     function row(u) {
       var b = el('button', 'vp-row'); b.type = 'button';
       var top = el('span', 'vp-row-top');
-      top.appendChild(el('strong', '', u.unit_number || 'No unit number'));
-      if (u.status) top.appendChild(el('span', 'badge ' + (u.in_progress ? 'badge-blue' : 'badge-gray'), u.status));
+      top.appendChild(el('strong', '', u.label || u.unit_number || 'No unit number'));       // 021434 — 2017 Acura RDX (#10155)
+      if (u.source === 'frazer') top.appendChild(el('span', 'badge badge-gray', 'Not in the app yet'));
+      else if (u.status) top.appendChild(el('span', 'badge ' + (u.in_progress ? 'badge-blue' : 'badge-gray'), u.status));
       else if (!u.in_progress) top.appendChild(el('span', 'badge badge-gray', 'Not in progress'));
       b.appendChild(top);
-      b.appendChild(el('span', 'vp-row-sub', (u.vehicle || 'Vehicle details not recorded') + (u.vin ? ' · VIN ' + u.vin : '')));
+      b.appendChild(el('span', 'vp-row-sub', u.source === 'frazer'
+        ? 'From Frazer. Saves as "Unlinked — needs vehicle match".'
+        : (u.unit_number ? 'Unit ' + u.unit_number : 'In the app') + (u.vin ? ' · VIN ' + u.vin : '')));
       b.addEventListener('click', function () {
         stock.value = u.stock; setProblem(''); panel.hidden = true;
         open.textContent = 'Change vehicle';
@@ -437,27 +446,8 @@
     search.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(load, 200); });
     search.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); load(); } });
 
-    // Listing a part needs exactly one vehicle. Check before sending, so a miss keeps everything on screen.
-    var cleared = false;
-    form.addEventListener('submit', function (e) {
-      if (cleared || !track || !track.checked) return;
-      var value = stock.value.trim();
-      e.preventDefault();
-      function refuse(text) {
-        setProblem(text + ' The purchase has not been saved yet and the part is not listed in Parts. ' +
-                   'Tap Choose vehicle, or untick "list it in Parts" to save the purchase on its own.');
-        problem.scrollIntoView({block: 'center'});
-      }
-      if (!value) { refuse('No vehicle is chosen.'); return; }
-      var cat = document.getElementById('category-select');
-      fetch('/purchases/match-stock?' + new URLSearchParams({q: value, category: cat ? cat.value : ''}), {credentials: 'same-origin'})
-        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-        .then(function (d) {
-          if (d.status === 'match') { cleared = true; form.submit(); }
-          else if (d.status === 'ambiguous') refuse(d.text);
-          else refuse('Stock number "' + value + '" does not match a vehicle on file. ' + HELP);
-        }).catch(function () { cleared = true; form.submit(); });      // cannot check here: the server checks again
-    });
+    // rc.9 (D-APP-108): no block here. With no vehicle on file the server saves the purchase as
+    // "Unlinked — needs vehicle match" and lists the part in Parts once the vehicle is matched.
   })();
 
   // Shows which vehicle the typed stock number will link to, before saving (D-APP-05). Server-side rules decide;

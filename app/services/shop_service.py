@@ -148,6 +148,7 @@ STATUS_LABELS = {
     UnitStatus.returned_special_review: "Returned / special review",
 }
 PICKER_LIMIT = 50
+VEHICLE_CATEGORIES_FOR_PICKER = (PurchaseCategory.auction_car_rto, PurchaseCategory.auction_car_flip, PurchaseCategory.auction_golf_cart_flip)
 
 
 def picker_choice(unit: Unit, show_status: bool) -> dict:
@@ -167,22 +168,106 @@ def picker_choice(unit: Unit, show_status: bool) -> dict:
     }
 
 
+IDENT_EDGE = " \t\r\n:;,.#-_/\\'\"()[]"
+
+
+def clean_identifier(text: str) -> str:
+    """A typed stock number or VIN with surrounding spaces and punctuation removed (": 021434" -> "021434"; rc.9, D-APP-108)."""
+    return (text or "").strip().strip(IDENT_EDGE).strip()
+
+
+def _last6(text) -> str:
+    t = "".join(ch for ch in str(text or "") if ch.isalnum()).upper()
+    return t[-6:] if len(t) >= 6 else ""
+
+
+def frazer_vehicles(db: Session) -> list:
+    """
+    Identity of each vehicle in the newest parsed Frazer vehicles export (rc.9): stock, last 6 of the VIN, full VIN,
+    year, make, model. Read-only. Frazer's cost and floor-plan fields are never returned.
+    """
+    from app.models.frazer_intake import FrazerSourceRow, FrazerUpload
+    up = (db.query(FrazerUpload).filter(FrazerUpload.export_type == "vehicles", FrazerUpload.status == "parsed")
+          .order_by(FrazerUpload.uploaded_at.desc(), FrazerUpload.id.desc()).first())
+    if up is None:
+        return []
+    out = []
+    for r in db.query(FrazerSourceRow).filter(FrazerSourceRow.upload_id == up.id).order_by(FrazerSourceRow.row_number):
+        f = r.fields_json or {}
+        vin = str(f.get("vin") or "").strip().upper()
+        out.append({"frazer_stock": str(f.get("stock") or "").strip(), "last6": _last6(f.get("last6_vin") or vin),
+                    "vin": vin if len(vin) == 17 else "", "year": str(f.get("year") or "").strip(),
+                    "make": str(f.get("make") or "").strip(), "model": str(f.get("model") or "").strip(),
+                    "purchase_date": str(f.get("purchase_date") or "")[:10]})
+    return out
+
+
+def unit_last6(db: Session, unit: Unit) -> str:
+    """The last 6 of a unit's VIN: from its VIN, else from its acquisition purchase's stock number when that is 6 characters."""
+    if _last6(unit.vin_serial):
+        return _last6(unit.vin_serial)
+    from app.models.purchase import Purchase
+    p = (db.query(Purchase).filter(Purchase.unit_id == unit.id, Purchase.category.in_(VEHICLE_CATEGORIES_FOR_PICKER))
+         .order_by(Purchase.id).first())
+    sn = "".join(ch for ch in (p.stock_number or "") if ch.isalnum()).upper() if p else ""
+    return sn if len(sn) == 6 else ""
+
+
+def picker_label(last6: str, year, make, model, stock: str) -> str:
+    """'021434 — 2017 Acura RDX (#10155)': last 6 first, then year, make and model, then the stock number (Drew, D-APP-108)."""
+    vehicle = " ".join(x for x in (str(year or "").strip(), str(make or "").strip().title(), str(model or "").strip()) if x)
+    head = last6 or "(no VIN)"
+    return f"{head} — {vehicle or 'vehicle'}" + (f" (#{stock})" if stock else "")
+
+
+def _matches(text: str, fields) -> bool:
+    if not text:
+        return True
+    hay = " ".join(str(f or "") for f in fields).lower()
+    return all(part in hay for part in text.lower().split())
+
+
 def picker_units(db: Session, text: str = "", scope: str = "wip", show_status: bool = False) -> dict:
     """
-    Vehicles for the purchase form's picker. scope "wip": vehicles in progress (DEC-SO-15, provisional). scope "all":
-    every vehicle on file, in-progress ones first. Text narrows by unit number or VIN. Read-only. A unit with neither a
-    unit number nor a VIN is left out, since Stock # could not identify it.
+    Vehicles for the purchase form's picker (rc.9, D-APP-108): the app's vehicles plus every vehicle in Frazer's newest
+    vehicles export that the app does not have yet. Forgiving search: spaces and punctuation around the text are
+    ignored, and each word matches the last 6 of the VIN, the full VIN, year, make, model, Frazer stock # or unit
+    number. scope "wip": app vehicles in progress first; "all": every app vehicle. Frazer-only vehicles are always
+    offered; choosing one puts its last 6 into Stock #, so the purchase is saved as "Unlinked — needs vehicle match"
+    (no vehicle record is created). Identity only: never cost, customer or contract.
     """
-    text = (text or "").strip().lower()
+    text = clean_identifier(text)
     q = db.query(Unit).filter(or_(Unit.unit_id.isnot(None), Unit.vin_serial.isnot(None)))
     if scope != "all":
         q = q.filter(Unit.status.in_(IN_PROGRESS_STATUSES))
-    if text:
-        like = f"%{text}%"
-        q = q.filter(or_(func.lower(Unit.unit_id).like(like), func.lower(Unit.vin_serial).like(like)))
     units = q.order_by(Unit.id.desc()).all()
-    units.sort(key=lambda u: u.status not in IN_PROGRESS_STATUSES)        # stable: in progress first, newest first within
-    return {"units": [picker_choice(u, show_status) for u in units[:PICKER_LIMIT]], "more": max(0, len(units) - PICKER_LIMIT)}
+    units.sort(key=lambda u: u.status not in IN_PROGRESS_STATUSES)
+    fz = frazer_vehicles(db)
+    by_last6 = {}
+    for v in fz:
+        if v["last6"]:
+            by_last6.setdefault(v["last6"], []).append(v)
+    choices, app_last6 = [], set()
+    for u in units:
+        l6 = unit_last6(db, u)
+        app_last6.add(l6)
+        fzm = by_last6.get(l6, []) if l6 else []
+        stock = fzm[0]["frazer_stock"] if len(fzm) == 1 else ""
+        c = picker_choice(u, show_status)
+        c.update(source="app", last6=l6, frazer_stock=stock, label=picker_label(l6, u.year, u.make, u.model, stock or (u.unit_id or "")))
+        if _matches(text, (l6, u.vin_serial, u.year, u.make, u.model, u.unit_id, stock)):
+            choices.append(c)
+    for v in fz:
+        if v["last6"] and v["last6"] in app_last6:
+            continue
+        if not _matches(text, (v["last6"], v["vin"], v["year"], v["make"], v["model"], v["frazer_stock"])):
+            continue
+        choices.append({"id": None, "source": "frazer", "stock": v["last6"] or v["frazer_stock"], "unit_number": "",
+                        "vehicle": " ".join(x for x in (v["year"], v["make"].title(), v["model"]) if x), "vin": v["vin"],
+                        "last6": v["last6"], "frazer_stock": v["frazer_stock"], "status": "Not in the app yet" if show_status else "",
+                        "in_progress": False, "unlinked": True,
+                        "label": picker_label(v["last6"], v["year"], v["make"], v["model"], v["frazer_stock"])})
+    return {"units": choices[:PICKER_LIMIT], "more": max(0, len(choices) - PICKER_LIMIT)}
 
 
 def active_locations(db: Session) -> list:
@@ -227,6 +312,17 @@ FULFILMENTS = ("delivery", "in_hand")
 def purchase_line(db: Session, purchase: Purchase) -> Optional[ShopOrderLine]:
     """The parts line this purchase tracks, if any."""
     return db.query(ShopOrderLine).filter(ShopOrderLine.source_purchase_id == purchase.id).first()
+
+
+def check_purchase_part_details(category: PurchaseCategory, description: str, quantity) -> None:
+    """The checks for tracking a purchased part that don't need a vehicle (rc.9: no vehicle on file is not a refusal)."""
+    if category not in PARTS_CATEGORIES:
+        raise ShopError("Only a parts purchase can be tracked in Parts. Choose a PARTS category, or leave tracking off.")
+    if not (description or "").strip():
+        raise ShopError("Enter the part description to track it in Parts.")
+    if len(description.strip()) > 200:
+        raise ShopError("That part description is too long.")
+    _whole(quantity, "Part quantity", 1)
 
 
 def check_purchase_part(category: PurchaseCategory, unit: Optional[Unit], description: str, quantity, stock_number: str = "") -> None:

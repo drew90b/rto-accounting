@@ -166,11 +166,14 @@ def test_an_ordinary_expense_never_reaches_parts(employee_client, db):
 
 
 def test_tracking_needs_a_vehicle_on_file_and_never_creates_one(employee_client, db):
+    # rc.9 (Drew, D-APP-108): no vehicle on file no longer blocks the save. The purchase is saved unlinked, the part
+    # is not listed in Parts until a vehicle is matched, and no vehicle record is ever created.
     r = buy(employee_client, None, stock_number="NOPE-1", parts_track="1")
-    assert refused(r) and "vehicle" in r.text
+    assert r.status_code == 303 and "part=pending" in r.headers["location"]
     r = buy(employee_client, None, parts_track="1")
-    assert refused(r)
-    assert db.query(Unit).count() == 0 and db.query(Purchase).count() == 0 and db.query(ShopOrderLine).count() == 0
+    assert r.status_code == 303 and "part=pending" in r.headers["location"]
+    assert db.query(Unit).count() == 0 and db.query(Purchase).count() == 2 and db.query(ShopOrderLine).count() == 0
+    assert all(p.unit_id is None for p in db.query(Purchase).all())
 
 
 def test_bad_quantity_or_missing_description_is_refused_before_saving(employee_client, db):
@@ -198,23 +201,20 @@ def test_a_reviewed_purchase_cannot_start_tracking(admin_client, db):
     assert r.status_code == 403 and db.query(ShopOrderLine).count() == 0
 
 
-def test_the_refusal_names_the_stock_number_and_is_not_cut_short(employee_client, db):
-    """Found on the phone: the message contained '#', which ended the redirect address, leaving 'To track this part, Stock'."""
-    unit = mkunit(db)
+def test_no_vehicle_on_file_saves_with_a_clear_pending_notice(employee_client, db):
+    """rc.9 (D-APP-108): replaces the old refusal. New purchase and edit both keep the save and say what is pending."""
+    mkunit(db)
     r = buy(employee_client, None, stock_number="U-0042", parts_track="1")
-    page = r.text                                     # shown directly now (no redirect address to cut short)
-    assert refused(r) and "Stock number &#34;U-0042&#34; does not match a vehicle on file." in page and "full VIN." in page
-    # the same on the edit form, which also says that nothing was saved
-    buy(employee_client, None, stock_number="U-0042")
+    assert r.status_code == 303 and "part=pending" in r.headers["location"]
+    page = employee_client.get(r.headers["location"]).text
+    assert 'data-part-pending="1"' in page and "not listed in Parts yet" in page
     purchase = db.query(Purchase).one()
     r = employee_client.post(f"/purchases/{purchase.id}/edit", follow_redirects=False, data={
         "purchaser": "Changed", "purchase_date": "2026-11-13", "vendor": "TESTPARTS", "amount": "99.00", "category": PARTS,
         "stock_number": "U-0042", "description": "Front brake rotor", "payment_source": "Cash", "parts_track": "1"})
-    page = r.text
-    assert refused(r) and 'value="Changed"' in page                       # what was typed is kept
-    assert "Nothing was saved." in page and "U-0042" in page and "full VIN." in page
+    assert r.status_code == 303 and "part=pending" in r.headers["location"]
     db.expire_all()
-    assert purchase.purchaser == "Tester" and purchase.amount == Decimal("86.40")
+    assert purchase.purchaser == "Changed" and purchase.unit_id is None and db.query(ShopOrderLine).count() == 0
 
 
 def test_the_stock_number_field_offers_vehicles_on_file(employee_client, db):
